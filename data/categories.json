@@ -1,0 +1,30 @@
+[
+  { "group": "Containers", "items": [
+    { "id": "chest", "name": "Chest", "icon": "🧰", "color": "#d9a441" },
+    { "id": "cabinet", "name": "Cabinet", "icon": "🗄️", "color": "#b98a5a" },
+    { "id": "crate", "name": "Crate", "icon": "📦", "color": "#c7955b" },
+    { "id": "barrel", "name": "Barrel", "icon": "🛢️", "color": "#a9763f" },
+    { "id": "sack", "name": "Sack", "icon": "👜", "color": "#c9b28a" },
+    { "id": "locked-container", "name": "Locked container", "icon": "🔒", "color": "#e0c060" }
+  ]},
+  { "group": "Gathering", "items": [
+    { "id": "herb", "name": "Herb", "icon": "🌿", "color": "#6fbf73" },
+    { "id": "mushroom", "name": "Mushroom", "icon": "🍄", "color": "#d98c8c" },
+    { "id": "ore", "name": "Ore", "icon": "⛏️", "color": "#8fa7bf" },
+    { "id": "wood", "name": "Wood", "icon": "🪵", "color": "#9c7a55" },
+    { "id": "food", "name": "Food", "icon": "🥚", "color": "#e8dcc0" }
+  ]},
+  { "group": "Enemies", "items": [
+    { "id": "enemy", "name": "Enemy", "icon": "💀", "color": "#c95a4a" },
+    { "id": "elite", "name": "Elite", "icon": "👹", "color": "#d9482f" },
+    { "id": "boss", "name": "Boss", "icon": "👑", "color": "#e33b2e" }
+  ]},
+  { "group": "World", "items": [
+    { "id": "extraction", "name": "Extraction", "icon": "🚪", "color": "#5fc9c0" },
+    { "id": "dungeon", "name": "Dungeon entrance", "icon": "🕳️", "color": "#9d83d6" },
+    { "id": "locked-door", "name": "Locked door", "icon": "🗝️", "color": "#e0c060" },
+    { "id": "quest", "name": "Quest", "icon": "📜", "color": "#7fb2e6" },
+    { "id": "trap", "name": "Trap", "icon": "⚠️", "color": "#f0a030" },
+    { "id": "poi", "name": "Point of interest", "icon": "⭐", "color": "#e6e0d0" }
+  ]}
+]

@@ -1,0 +1,5 @@
+[
+  { "id": "sarlat-farm", "name": "Sarlat Farm", "image": "maps/sarlat-farm.webp", "width": 2041, "height": 2046 },
+  { "id": "jacques-bridge", "name": "Jacques Bridge", "image": "maps/jacques-bridge.webp", "width": 2044, "height": 2046 },
+  { "id": "sombre-forest", "name": "Sombre Forest", "image": "maps/sombre-forest.svg", "width": 4096, "height": 4096, "placeholder": true }
+]

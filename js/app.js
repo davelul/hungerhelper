@@ -1,0 +1,1522 @@
+/* global L */
+import { config } from './config.js';
+import { createStore } from './store.js';
+import './smooth-zoom.js';
+
+/* -------------------------------------------------------------- helpers */
+
+const $ = (sel) => document.querySelector(sel);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+// Builds DOM nodes without innerHTML, so text typed by users is never parsed as markup.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') el.className = value;
+    else if (key === 'style') for (const [k, v] of Object.entries(value)) el.style.setProperty(k, v);
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (key in el && key !== 'list') el[key] = value;
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  }
+  return el;
+}
+
+// replaceChildren would print null as text, so drop empty entries first.
+function setKids(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
+}
+
+const formatChance = (n) => `${Number(n.toFixed(2))}%`;
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`Could not load ${src}`));
+    document.head.append(s);
+  });
+}
+
+function toast(message, kind = 'info') {
+  const el = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, message);
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3200);
+}
+
+function youTubeId(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname === 'youtu.be') return u.pathname.slice(1, 12);
+    if (/(^|\.)youtube(-nocookie)?\.com$/.test(u.hostname)) {
+      if (u.searchParams.get('v')) return u.searchParams.get('v').slice(0, 11);
+      const m = u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/);
+      if (m) return m[1];
+    }
+  } catch {
+    /* not a URL */
+  }
+  return null;
+}
+
+/* ---------------------------------------------------------------- state */
+
+const state = {
+  maps: [],
+  groups: [],
+  categories: new Map(),
+  markers: new Map(),
+  categoryLoot: {},
+  mapId: null,
+  hidden: new Set(JSON.parse(localStorage.getItem('hh.hidden') || '[]')),
+  query: '',
+  selectedId: null,
+  edit: null,
+};
+
+let store;
+let map;
+let overlay;
+let mapSize = { w: 1, h: 1 };
+let mapBounds;
+let draftPin = null;
+const pins = new Map();
+
+const drawer = $('#drawer');
+const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '❔', color: '#bbbbbb' };
+const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
+const markerName = (m) => m.title || categoryOf(m).name;
+const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
+const fromLatLng = (ll) => ({
+  x: clamp(ll.lng / mapSize.w, 0, 1),
+  y: clamp(-ll.lat / mapSize.h, 0, 1),
+});
+
+/* --------------------------------------------------------------- search */
+
+const tokensOf = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
+// Returns null when the marker does not match, otherwise the loot rows that matched.
+function matchMarker(m, tokens) {
+  const cat = categoryOf(m);
+  const own = m.loot || [];
+  const shared = state.categoryLoot[m.categoryId] || [];
+  const text = [m.title, m.notes, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item)]
+    .join('\n')
+    .toLowerCase();
+  if (!tokens.every((t) => text.includes(t))) return null;
+  const isHit = (l) => tokens.some((t) => l.item.toLowerCase().includes(t));
+  return [...own.filter(isHit), ...shared.filter(isHit).map((l) => ({ ...l, shared: true }))];
+}
+
+function visibleMarkers() {
+  const tokens = tokensOf(state.query);
+  const out = [];
+  for (const m of state.markers.values()) {
+    if (m.mapId !== state.mapId) continue;
+    const editing = state.edit && state.edit.marker.id === m.id;
+    if (!editing) {
+      if (tokens.length) {
+        if (!matchMarker(m, tokens)) continue;
+      } else if (state.hidden.has(m.categoryId)) continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ map */
+
+function initMap() {
+  map = L.map('map', {
+    crs: L.CRS.Simple,
+    zoomSnap: 0,
+    zoomDelta: 0.75,
+    scrollWheelZoom: false,
+    smoothWheelZoom: true,
+    zoomControl: false,
+    attributionControl: false,
+    maxBoundsViscosity: 0.85,
+    inertiaDeceleration: 2400,
+    boxZoom: false,
+  });
+
+  map.on('zoom', updatePinScale);
+  map.on('resize', updateZoomLimits);
+  map.on('click', () => {
+    closeContextMenu();
+    document.body.classList.remove('sidebar-open');
+    if (!state.edit && state.selectedId) closeDrawer();
+  });
+  map.on('movestart zoomstart', closeContextMenu);
+  map.on('contextmenu', onContextMenu);
+
+  $('#zoom-controls').addEventListener('click', (e) => {
+    const action = e.target.closest('button')?.dataset.zoom;
+    if (action === 'in') map.zoomIn();
+    else if (action === 'out') map.zoomOut();
+    else if (action === 'fit') map.flyToBounds(mapBounds, { duration: 0.5 });
+  });
+}
+
+function updateZoomLimits() {
+  if (!mapBounds) return;
+  map.setMinZoom(-20);
+  const fit = map.getBoundsZoom(mapBounds, false);
+  map.setMinZoom(fit - 0.5);
+  map.setMaxZoom(Math.max(fit + 2.5, 2));
+}
+
+function updatePinScale() {
+  const span = map.getMaxZoom() - map.getMinZoom() || 1;
+  const t = (map.getZoom() - map.getMinZoom()) / span;
+  $('#map').style.setProperty('--pin-scale', (0.72 + clamp(t, 0, 1) * 0.5).toFixed(3));
+}
+
+function showMap(id) {
+  const def = state.maps.find((m) => m.id === id) || state.maps[0];
+  state.mapId = def.id;
+  mapSize = { w: def.width, h: def.height };
+  mapBounds = L.latLngBounds([[-def.height, 0], [0, def.width]]);
+
+  if (overlay) overlay.remove();
+  for (const pin of pins.values()) pin.remove();
+  pins.clear();
+
+  overlay = L.imageOverlay(def.image, mapBounds, { className: 'map-image', alt: `${def.name} map` }).addTo(map);
+  updateZoomLimits();
+  map.setMaxBounds(mapBounds.pad(0.4));
+  map.fitBounds(mapBounds, { animate: false });
+  updatePinScale();
+
+  renderMapTabs();
+  renderFilters();
+  renderResults();
+  syncPins();
+  renderHint();
+}
+
+function pinIcon(m) {
+  const cat = categoryOf(m);
+  const el = h(
+    'div',
+    { class: `pin${m.media && m.media.length ? ' has-media' : ''}`, style: { '--c': cat.color } },
+    h('span', { class: 'pin-icon' }, cat.icon),
+  );
+  return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [32, 32], iconAnchor: [16, 16] });
+}
+
+function pinLabel(m) {
+  const parts = [markerName(m)];
+  if (m.spawnChance !== null && m.spawnChance !== undefined) parts.push(formatChance(m.spawnChance));
+  return parts.join(' · ');
+}
+
+function syncPins() {
+  const visible = new Map(visibleMarkers().map((m) => [m.id, m]));
+  for (const [id, pin] of pins) {
+    if (!visible.has(id)) {
+      pin.remove();
+      pins.delete(id);
+    }
+  }
+  for (const [id, m] of visible) {
+    if (pins.has(id)) continue;
+    const pin = L.marker(toLatLng(m.x, m.y), { icon: pinIcon(m), riseOnHover: true, alt: pinLabel(m) });
+    pin.bindTooltip(h('span', null, pinLabel(m)), { direction: 'top', offset: [0, -14] });
+    pin.on('click', () => {
+      if (!state.edit) select(id);
+    });
+    pin.addTo(map);
+    pins.set(id, pin);
+  }
+  markSelected();
+}
+
+function refreshPin(id) {
+  const pin = pins.get(id);
+  if (pin) {
+    pin.remove();
+    pins.delete(id);
+  }
+  syncPins();
+}
+
+function markSelected() {
+  for (const [id, pin] of pins) {
+    const el = pin.getElement();
+    if (el) el.classList.toggle('selected', id === state.selectedId);
+  }
+}
+
+function revealOnMap(latlng) {
+  const drawerWidth = drawer.hidden || window.innerWidth < 760 ? 0 : drawer.offsetWidth;
+  map.panInside(latlng, {
+    paddingTopLeft: [48, 48],
+    paddingBottomRight: [drawerWidth + 48, 48],
+    duration: 0.35,
+  });
+}
+
+/* -------------------------------------------------------------- sidebar */
+
+function renderMapTabs() {
+  $('#map-tabs').replaceChildren(
+    ...state.maps.map((m) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: m.id === state.mapId ? 'active' : '',
+          'aria-pressed': String(m.id === state.mapId),
+          onclick: () => {
+            if (m.id === state.mapId) return;
+            if (state.edit && !cancelEdit()) return;
+            closeDrawer();
+            showMap(m.id);
+            writeHash();
+          },
+        },
+        m.name,
+      ),
+    ),
+  );
+}
+
+function saveHidden() {
+  localStorage.setItem('hh.hidden', JSON.stringify([...state.hidden]));
+}
+
+function renderFilters() {
+  const counts = new Map();
+  for (const m of state.markers.values()) {
+    if (m.mapId === state.mapId) counts.set(m.categoryId, (counts.get(m.categoryId) || 0) + 1);
+  }
+  const allIds = [...state.categories.keys()];
+  const setAll = (ids, show) => {
+    for (const id of ids) show ? state.hidden.delete(id) : state.hidden.add(id);
+    saveHidden();
+    renderFilters();
+    syncPins();
+  };
+
+  const head = h(
+    'div',
+    { class: 'filters-head' },
+    h('h2', null, 'Filters'),
+    h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, true) }, 'Show all'),
+    h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, false) }, 'Hide all'),
+  );
+
+  const groups = state.groups.map((group) => {
+    const ids = group.items.map((c) => c.id);
+    const anyShown = ids.some((id) => !state.hidden.has(id));
+    return h(
+      'div',
+      { class: 'filter-group' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'group-title',
+          title: anyShown ? `Hide all ${group.group.toLowerCase()}` : `Show all ${group.group.toLowerCase()}`,
+          onclick: () => setAll(ids, !anyShown),
+        },
+        group.group,
+      ),
+      group.items.map((cat) =>
+        h(
+          'label',
+          { class: `filter${state.hidden.has(cat.id) ? ' off' : ''}` },
+          h('input', {
+            type: 'checkbox',
+            checked: !state.hidden.has(cat.id),
+            onchange: (e) => setAll([cat.id], e.target.checked),
+          }),
+          h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+          h('span', { class: 'filter-name' }, cat.name),
+          h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
+        ),
+      ),
+    );
+  });
+
+  $('#filters').replaceChildren(head, ...groups);
+  $('#filters').classList.toggle('dimmed', Boolean(state.query.trim()));
+}
+
+function renderResults() {
+  const box = $('#results');
+  const tokens = tokensOf(state.query);
+  if (!tokens.length) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+
+  const here = [];
+  const elsewhere = new Map();
+  for (const m of state.markers.values()) {
+    const hits = matchMarker(m, tokens);
+    if (!hits) continue;
+    if (m.mapId === state.mapId) here.push({ m, hits });
+    else elsewhere.set(m.mapId, (elsewhere.get(m.mapId) || 0) + 1);
+  }
+  const best = (r) => Math.max(-1, ...r.hits.map((l) => l.chance ?? -1));
+  here.sort((a, b) => best(b) - best(a) || markerName(a.m).localeCompare(markerName(b.m)));
+
+  const rows = here.map(({ m, hits }) => {
+    const cat = categoryOf(m);
+    return h(
+      'button',
+      {
+        type: 'button',
+        class: `result${m.id === state.selectedId ? ' active' : ''}`,
+        onclick: () => select(m.id, { fly: true }),
+      },
+      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      h(
+        'span',
+        { class: 'result-text' },
+        h('span', { class: 'result-title' }, markerName(m)),
+        m.title ? h('span', { class: 'result-sub' }, cat.name) : null,
+        hits.length
+          ? h(
+              'span',
+              { class: 'chips' },
+              hits.slice(0, 4).map((l) =>
+                h('span', { class: 'chip' }, l.item, l.chance !== null && l.chance !== undefined ? ` ${formatChance(l.chance)}` : ''),
+              ),
+            )
+          : null,
+      ),
+    );
+  });
+
+  const others = [...elsewhere].map(([mapId, count]) => {
+    const def = state.maps.find((x) => x.id === mapId);
+    return h(
+      'button',
+      {
+        type: 'button',
+        class: 'link-btn',
+        onclick: () => {
+          if (state.edit && !cancelEdit()) return;
+          closeDrawer();
+          showMap(mapId);
+          writeHash();
+        },
+      },
+      `${count} on ${def ? def.name : mapId}`,
+    );
+  });
+
+  box.hidden = false;
+  setKids(
+    box,
+    h('h2', null, here.length === 1 ? '1 match on this map' : `${here.length} matches on this map`),
+    ...rows,
+    others.length ? h('p', { class: 'elsewhere' }, 'Also found: ', others) : null,
+  );
+}
+
+function renderHint() {
+  const hint = $('#hint');
+  const empty = ![...state.markers.values()].some((m) => m.mapId === state.mapId);
+  const def = state.maps.find((m) => m.id === state.mapId);
+  const lines = [];
+  if (def && def.placeholder) lines.push('This map image is a placeholder.');
+  if (empty && store.canEdit()) {
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    lines.push(`${touch ? 'Long-press' : 'Right-click'} the map to add your first point.`);
+  } else if (empty) {
+    lines.push('No points here yet. Sign in to add some.');
+  }
+  hint.hidden = !lines.length || Boolean(state.edit);
+  hint.textContent = lines.join(' ');
+}
+
+function renderStatus() {
+  const box = $('#status');
+  const exportBtn = h('button', { type: 'button', class: 'link-btn', onclick: exportData }, 'Export');
+  const importBtn = h('button', { type: 'button', class: 'link-btn', onclick: () => $('#import-file').click() }, 'Import');
+
+  if (store.mode === 'local') {
+    box.replaceChildren(
+      h('p', null, h('strong', null, 'Local mode. '), 'Points are saved in this browser only.'),
+      h('div', { class: 'status-actions' }, exportBtn, importBtn),
+    );
+  } else if (store.user) {
+    box.replaceChildren(
+      h('p', null, 'Signed in as ', h('strong', null, store.user.email || 'member')),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h('button', { type: 'button', class: 'link-btn', onclick: () => store.signOut() }, 'Sign out'),
+        exportBtn,
+        importBtn,
+      ),
+    );
+  } else {
+    box.replaceChildren(
+      h('p', null, 'Shared map. Sign in to add points.'),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h('button', { type: 'button', class: 'btn primary small', onclick: openSignIn }, 'Sign in'),
+        exportBtn,
+      ),
+    );
+  }
+}
+
+function refreshKnownItems() {
+  const names = new Set();
+  for (const m of state.markers.values()) for (const l of m.loot || []) names.add(l.item);
+  for (const list of Object.values(state.categoryLoot)) for (const l of list) names.add(l.item);
+  $('#known-items').replaceChildren(
+    ...[...names].filter(Boolean).sort((a, b) => a.localeCompare(b)).map((n) => h('option', { value: n })),
+  );
+}
+
+/* --------------------------------------------------------- context menu */
+
+function closeContextMenu() {
+  $('#context-menu').hidden = true;
+}
+
+function onContextMenu(e) {
+  L.DomEvent.preventDefault(e.originalEvent);
+  closeContextMenu();
+  if (state.edit) {
+    toast('Save or cancel the point you are editing first.');
+    return;
+  }
+  if (!mapBounds.contains(e.latlng)) return;
+
+  const menu = $('#context-menu');
+  if (!store.canEdit()) {
+    menu.replaceChildren(
+      h('p', { class: 'menu-title' }, 'Sign in to add points'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn primary',
+          onclick: () => {
+            closeContextMenu();
+            openSignIn();
+          },
+        },
+        'Sign in',
+      ),
+    );
+  } else {
+    const pos = fromLatLng(e.latlng);
+    menu.replaceChildren(
+      h('p', { class: 'menu-title' }, 'Add a point here'),
+      ...state.groups.map((group) =>
+        h(
+          'div',
+          { class: 'menu-group' },
+          h('p', { class: 'menu-group-title' }, group.group),
+          h(
+            'div',
+            { class: 'menu-grid' },
+            group.items.map((cat) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  role: 'menuitem',
+                  onclick: () => {
+                    closeContextMenu();
+                    startNew(cat.id, pos);
+                  },
+                },
+                h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+                h('span', null, cat.name),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  menu.hidden = false;
+  const { clientX, clientY } = e.originalEvent;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${clamp(clientX, 8, window.innerWidth - rect.width - 8)}px`;
+  menu.style.top = `${clamp(clientY, 8, window.innerHeight - rect.height - 8)}px`;
+  const first = menu.querySelector('button');
+  if (first) first.focus({ preventScroll: true });
+}
+
+/* --------------------------------------------------------------- drawer */
+
+function closeDrawer() {
+  state.selectedId = null;
+  drawer.hidden = true;
+  drawer.replaceChildren();
+  markSelected();
+  renderResults();
+  writeHash();
+}
+
+function select(id, { fly = false } = {}) {
+  const m = state.markers.get(id);
+  if (!m) return;
+  if (state.edit && !cancelEdit()) return;
+  if (m.mapId !== state.mapId) showMap(m.mapId);
+  state.selectedId = id;
+  if (!pins.has(id)) {
+    // Hidden by a filter: show its category again so the selection is visible.
+    state.hidden.delete(m.categoryId);
+    saveHidden();
+    renderFilters();
+    syncPins();
+  }
+  renderView(m);
+  markSelected();
+  renderResults();
+  writeHash();
+  const latlng = toLatLng(m.x, m.y);
+  if (fly) map.flyTo(latlng, Math.max(map.getZoom(), map.getMinZoom() + 1.6), { duration: 0.6 });
+  else revealOnMap(latlng);
+}
+
+function drawerHeader(cat, title, subtitle, onClose) {
+  return h(
+    'header',
+    { class: 'drawer-head' },
+    h('span', { class: 'filter-icon large', style: { '--c': cat.color } }, cat.icon),
+    h('div', { class: 'drawer-titles' }, h('h2', null, title), subtitle ? h('p', null, subtitle) : null),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, '×'),
+  );
+}
+
+function lootTable(title, list, tokens) {
+  if (!list || !list.length) return null;
+  const sorted = [...list].sort((a, b) => (b.chance ?? -1) - (a.chance ?? -1) || a.item.localeCompare(b.item));
+  return h(
+    'section',
+    { class: 'block' },
+    h('h3', null, title),
+    h(
+      'ul',
+      { class: 'loot' },
+      sorted.map((l) => {
+        const hit = tokens.length && tokens.some((t) => l.item.toLowerCase().includes(t));
+        return h(
+          'li',
+          { class: hit ? 'hit' : '' },
+          h('span', null, l.item),
+          h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
+        );
+      }),
+    ),
+  );
+}
+
+function renderView(m) {
+  if (!m) {
+    closeDrawer();
+    return;
+  }
+  const cat = categoryOf(m);
+  const tokens = tokensOf(state.query);
+  const media = m.media || [];
+
+  drawer.hidden = false;
+  drawer.replaceChildren(
+    drawerHeader(cat, markerName(m), m.title ? cat.name : null, closeDrawer),
+    h(
+      'div',
+      { class: 'drawer-body' },
+      m.spawnChance !== null && m.spawnChance !== undefined
+        ? h(
+            'div',
+            { class: 'stat' },
+            h('span', { class: 'stat-value' }, formatChance(m.spawnChance)),
+            h('span', { class: 'stat-label' }, 'spawn chance at this spot'),
+          )
+        : null,
+      media.length ? gallery(media) : null,
+      lootTable('Found here', m.loot, tokens),
+      lootTable(`Found in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
+      m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
+      !media.length && !(m.loot || []).length && !m.notes && (m.spawnChance === null || m.spawnChance === undefined)
+        ? h('p', { class: 'muted' }, 'No details yet.')
+        : null,
+    ),
+    h(
+      'footer',
+      { class: 'drawer-actions' },
+      store.canEdit() ? h('button', { type: 'button', class: 'btn primary', onclick: () => startEdit(m) }, 'Edit') : null,
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          onclick: async () => {
+            try {
+              await navigator.clipboard.writeText(location.href);
+              toast('Link copied');
+            } catch {
+              toast('Copy the link from the address bar.');
+            }
+          },
+        },
+        'Copy link',
+      ),
+    ),
+  );
+}
+
+/* ---------------------------------------------------------------- media */
+
+async function mediaUrl(item) {
+  const pending = state.edit && state.edit.pending.get(item.id);
+  if (pending) return pending.url;
+  return store.mediaUrl(item);
+}
+
+function mediaThumb(item, onOpen) {
+  const btn = h('button', { type: 'button', class: `thumb ${item.kind}`, onclick: onOpen, 'aria-label': `Open ${item.kind}` });
+  if (item.kind === 'image') {
+    const img = h('img', { alt: '', loading: 'lazy' });
+    mediaUrl(item).then((url) => (img.src = url));
+    btn.append(img);
+  } else if (item.kind === 'video') {
+    const video = h('video', { muted: true, preload: 'metadata', playsInline: true });
+    mediaUrl(item).then((url) => (video.src = `${url}#t=0.1`));
+    btn.append(video, h('span', { class: 'play' }, '▶'));
+  } else {
+    const yt = youTubeId(item.src);
+    if (yt) btn.append(h('img', { alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` }), h('span', { class: 'play' }, '▶'));
+    else btn.append(h('span', { class: 'link-thumb' }, '🔗'));
+  }
+  return btn;
+}
+
+function gallery(media) {
+  return h(
+    'div',
+    { class: `gallery${media.length === 1 ? ' single' : ''}` },
+    media.map((item, i) => mediaThumb(item, () => openLightbox(media, i))),
+  );
+}
+
+async function openLightbox(media, index) {
+  const box = $('#lightbox');
+  const show = async (i) => {
+    index = (i + media.length) % media.length;
+    const item = media[index];
+    const url = await mediaUrl(item);
+    let content;
+    if (item.kind === 'image') content = h('img', { src: url, alt: '' });
+    else if (item.kind === 'video') content = h('video', { src: url, controls: true, autoplay: true, playsInline: true });
+    else {
+      const yt = youTubeId(item.src);
+      content = yt
+        ? h('iframe', {
+            src: `https://www.youtube-nocookie.com/embed/${yt}?autoplay=1`,
+            allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+            title: 'Video',
+          })
+        : h('a', { class: 'btn primary', href: item.src, target: '_blank', rel: 'noopener noreferrer' }, 'Open link in a new tab');
+    }
+    setKids(
+      box,
+      h('button', { type: 'button', class: 'icon-btn lb-close', 'aria-label': 'Close', onclick: closeLightbox }, '×'),
+      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-prev', 'aria-label': 'Previous', onclick: () => show(index - 1) }, '‹') : null,
+      h('div', { class: 'lb-stage', onclick: (e) => e.target === e.currentTarget && closeLightbox() }, content),
+      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-next', 'aria-label': 'Next', onclick: () => show(index + 1) }, '›') : null,
+      media.length > 1 ? h('p', { class: 'lb-count' }, `${index + 1} / ${media.length}`) : null,
+    );
+  };
+  box.hidden = false;
+  box.step = (d) => media.length > 1 && show(index + d);
+  await show(index);
+}
+
+function closeLightbox() {
+  const box = $('#lightbox');
+  box.hidden = true;
+  box.replaceChildren();
+}
+
+const MAX_IMAGE_EDGE = 2560;
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+
+// Shrinks big screenshots and stores them as WebP to keep uploads small.
+async function prepareImage(file) {
+  if (file.type === 'image/gif') return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.86));
+    if (blob && (scale < 1 || blob.size < file.size)) return blob;
+  } catch {
+    /* keep the original file */
+  }
+  return file;
+}
+
+async function addFiles(files) {
+  if (!state.edit) return;
+  for (const file of files) {
+    let kind;
+    let blob;
+    if (file.type.startsWith('image/')) {
+      kind = 'image';
+      blob = await prepareImage(file);
+    } else if (file.type.startsWith('video/')) {
+      if (file.size > MAX_VIDEO_BYTES) {
+        toast(`${file.name} is larger than 50 MB. Trim the clip or add a link instead.`, 'error');
+        continue;
+      }
+      kind = 'video';
+      blob = file;
+    } else {
+      toast(`${file.name} is not an image or a video.`, 'error');
+      continue;
+    }
+    if (!state.edit) return;
+    const id = crypto.randomUUID();
+    state.edit.pending.set(id, { blob, url: URL.createObjectURL(blob) });
+    state.edit.marker.media.push({ id, kind });
+  }
+  if (state.edit) state.edit.renderMedia();
+}
+
+function addLink(raw) {
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    toast('That does not look like a link.', 'error');
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    toast('Only http and https links can be added.', 'error');
+    return false;
+  }
+  const path = url.pathname.toLowerCase();
+  let kind = 'link';
+  if (/\.(png|jpe?g|webp|gif|avif)$/.test(path)) kind = 'image';
+  else if (/\.(mp4|webm|mov)$/.test(path)) kind = 'video';
+  state.edit.marker.media.push({ id: crypto.randomUUID(), kind, src: url.href });
+  state.edit.renderMedia();
+  return true;
+}
+
+/* ----------------------------------------------------------------- edit */
+
+function startNew(categoryId, pos) {
+  if (state.edit && !cancelEdit()) return;
+  state.selectedId = null;
+  markSelected();
+  beginEdit(
+    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, notes: '', loot: [], media: [] },
+    true,
+  );
+}
+
+function startEdit(m) {
+  beginEdit(clone(m), false);
+}
+
+function beginEdit(marker, isNew) {
+  marker.loot = marker.loot || [];
+  marker.media = marker.media || [];
+  state.edit = {
+    marker,
+    isNew,
+    original: clone(marker),
+    originalMedia: clone(marker.media),
+    categoryLoot: clone(state.categoryLoot[marker.categoryId] || []),
+    categoryLootDirty: false,
+    dirty: isNew,
+    pending: new Map(),
+    renderMedia: () => {},
+  };
+  syncPins();
+  attachDraftPin();
+  renderEdit();
+  renderHint();
+  revealOnMap(toLatLng(marker.x, marker.y));
+}
+
+// While editing, the pin can be dragged to fine-tune the position.
+function attachDraftPin() {
+  const { marker, isNew } = state.edit;
+  if (draftPin && draftPin.isDraft) draftPin.remove();
+  if (isNew) {
+    draftPin = L.marker(toLatLng(marker.x, marker.y), { icon: pinIcon(marker), draggable: true, zIndexOffset: 1000 }).addTo(map);
+    draftPin.isDraft = true;
+  } else {
+    draftPin = pins.get(marker.id);
+    draftPin.setIcon(pinIcon(marker));
+    draftPin.setZIndexOffset(1000);
+    draftPin.dragging.enable();
+  }
+  draftPin.getElement().classList.add('selected', 'editing');
+  draftPin.off('dragend');
+  draftPin.on('dragend', () => {
+    const pos = fromLatLng(draftPin.getLatLng());
+    Object.assign(state.edit.marker, pos);
+    draftPin.setLatLng(toLatLng(pos.x, pos.y));
+    state.edit.dirty = true;
+  });
+}
+
+function endEdit() {
+  const edit = state.edit;
+  if (!edit) return;
+  for (const p of edit.pending.values()) URL.revokeObjectURL(p.url);
+  if (draftPin) {
+    if (draftPin.isDraft) draftPin.remove();
+    else if (draftPin.dragging) draftPin.dragging.disable();
+  }
+  draftPin = null;
+  state.edit = null;
+  refreshPin(edit.marker.id);
+  renderHint();
+}
+
+// Returns false when the user chose to keep editing.
+function cancelEdit() {
+  const edit = state.edit;
+  if (!edit) return true;
+  if (edit.dirty && !window.confirm('Discard your changes to this point?')) return false;
+  endEdit();
+  if (edit.isNew) closeDrawer();
+  else {
+    const m = state.markers.get(edit.marker.id);
+    if (m) {
+      state.selectedId = m.id;
+      renderView(m);
+      markSelected();
+    } else closeDrawer();
+  }
+  return true;
+}
+
+const cleanLoot = (list) =>
+  list
+    .map((l) => ({ item: (l.item || '').trim(), chance: l.chance === null || l.chance === '' || Number.isNaN(Number(l.chance)) ? null : clamp(Number(l.chance), 0, 100) }))
+    .filter((l) => l.item);
+
+function lootEditor(list, onChange) {
+  const wrap = h('div', { class: 'loot-edit' });
+  const render = (focusLast) => {
+    wrap.replaceChildren(
+      ...list.map((row, i) =>
+        h(
+          'div',
+          { class: 'loot-row' },
+          h('input', {
+            type: 'text',
+            value: row.item || '',
+            placeholder: 'Item, for example Eggs',
+            list: 'known-items',
+            'aria-label': 'Item',
+            oninput: (e) => {
+              row.item = e.target.value;
+              onChange();
+            },
+          }),
+          h('input', {
+            type: 'number',
+            min: '0',
+            max: '100',
+            step: 'any',
+            value: row.chance ?? '',
+            placeholder: '%',
+            'aria-label': 'Chance in percent',
+            oninput: (e) => {
+              row.chance = e.target.value === '' ? null : Number(e.target.value);
+              onChange();
+            },
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'icon-btn',
+              'aria-label': 'Remove item',
+              onclick: () => {
+                list.splice(i, 1);
+                onChange();
+                render();
+              },
+            },
+            '×',
+          ),
+        ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'link-btn',
+          onclick: () => {
+            list.push({ item: '', chance: null });
+            render(true);
+          },
+        },
+        '+ Add item',
+      ),
+    );
+    if (focusLast) wrap.querySelector('.loot-row:last-of-type input').focus();
+  };
+  render();
+  return wrap;
+}
+
+function renderEdit() {
+  const edit = state.edit;
+  const m = edit.marker;
+  const touch = () => {
+    edit.dirty = true;
+  };
+
+  const headSlot = h('div');
+  const sharedSlot = h('div');
+  const mediaSlot = h('div', { class: 'media-edit' });
+
+  const renderHead = () => {
+    const cat = categoryOf(m);
+    headSlot.replaceChildren(drawerHeader(cat, edit.isNew ? `New ${cat.name.toLowerCase()}` : `Edit ${markerName(edit.original)}`, 'Drag the pin to move it', cancelEdit));
+  };
+
+  const renderShared = () => {
+    const cat = categoryOf(m);
+    sharedSlot.replaceChildren(
+      h(
+        'details',
+        { class: 'shared', open: edit.categoryLoot.length > 0 },
+        h('summary', null, `Found in every ${cat.name.toLowerCase()}`),
+        h('p', { class: 'muted' }, `Shared by all ${cat.name.toLowerCase()} points on every map.`),
+        lootEditor(edit.categoryLoot, () => {
+          edit.categoryLootDirty = true;
+          touch();
+        }),
+      ),
+    );
+  };
+
+  edit.renderMedia = () => {
+    touch();
+    mediaSlot.replaceChildren(
+      ...m.media.map((item, i) =>
+        h(
+          'div',
+          { class: 'media-item' },
+          mediaThumb(item, () => openLightbox(m.media, i)),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'icon-btn remove',
+              'aria-label': 'Remove',
+              onclick: () => {
+                m.media.splice(i, 1);
+                edit.renderMedia();
+              },
+            },
+            '×',
+          ),
+        ),
+      ),
+    );
+  };
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: 'image/*,video/*',
+    multiple: true,
+    hidden: true,
+    onchange: (e) => {
+      addFiles([...e.target.files]);
+      e.target.value = '';
+    },
+  });
+  const linkInput = h('input', { type: 'url', placeholder: 'Or paste a link to a clip', 'aria-label': 'Link to a clip or image' });
+  const dropzone = h(
+    'button',
+    {
+      type: 'button',
+      class: 'dropzone',
+      onclick: () => fileInput.click(),
+      ondragover: (e) => {
+        e.preventDefault();
+        dropzone.classList.add('over');
+      },
+      ondragleave: () => dropzone.classList.remove('over'),
+      ondrop: (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('over');
+        addFiles([...e.dataTransfer.files]);
+      },
+    },
+    h('strong', null, 'Add screenshots or clips'),
+    h('span', null, 'Click, drop files here, or paste with Ctrl+V'),
+  );
+
+  const saveBtn = h('button', { type: 'submit', class: 'btn primary' }, edit.isNew ? 'Add point' : 'Save');
+
+  const form = h(
+    'form',
+    {
+      class: 'drawer-form',
+      onsubmit: (e) => {
+        e.preventDefault();
+        saveEdit(saveBtn);
+      },
+    },
+    h(
+      'div',
+      { class: 'drawer-body' },
+      h(
+        'label',
+        { class: 'field' },
+        'Type',
+        h(
+          'select',
+          {
+            onchange: (e) => {
+              m.categoryId = e.target.value;
+              edit.categoryLoot = clone(state.categoryLoot[m.categoryId] || []);
+              edit.categoryLootDirty = false;
+              touch();
+              draftPin.setIcon(pinIcon(m));
+              draftPin.getElement().classList.add('selected', 'editing');
+              renderHead();
+              renderShared();
+            },
+          },
+          state.groups.map((g) =>
+            h('optgroup', { label: g.group }, g.items.map((c) => h('option', { value: c.id, selected: c.id === m.categoryId }, `${c.icon} ${c.name}`))),
+          ),
+        ),
+      ),
+      h(
+        'label',
+        { class: 'field' },
+        'Name (optional)',
+        h('input', {
+          type: 'text',
+          value: m.title,
+          maxLength: 120,
+          placeholder: 'For example Kitchen cabinet, north wall',
+          oninput: (e) => {
+            m.title = e.target.value;
+            touch();
+          },
+        }),
+      ),
+      h(
+        'label',
+        { class: 'field' },
+        'Spawn chance at this spot (%)',
+        h('input', {
+          type: 'number',
+          min: '0',
+          max: '100',
+          step: 'any',
+          value: m.spawnChance ?? '',
+          placeholder: 'Leave empty if unknown',
+          oninput: (e) => {
+            m.spawnChance = e.target.value === '' ? null : clamp(Number(e.target.value), 0, 100);
+            touch();
+          },
+        }),
+      ),
+      h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
+        h(
+          'div',
+          { class: 'link-row' },
+          linkInput,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn small',
+              onclick: () => {
+                if (linkInput.value.trim() && addLink(linkInput.value)) linkInput.value = '';
+              },
+            },
+            'Add link',
+          ),
+        ),
+      ),
+      h('div', { class: 'field' }, h('span', null, 'Found here'), lootEditor(m.loot, touch)),
+      sharedSlot,
+      h(
+        'label',
+        { class: 'field' },
+        'Notes',
+        h('textarea', {
+          rows: 3,
+          value: m.notes,
+          placeholder: 'How to get there, what to watch out for…',
+          oninput: (e) => {
+            m.notes = e.target.value;
+            touch();
+          },
+        }),
+      ),
+    ),
+    h(
+      'footer',
+      { class: 'drawer-actions' },
+      saveBtn,
+      h('button', { type: 'button', class: 'btn', onclick: cancelEdit }, 'Cancel'),
+      edit.isNew ? null : h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, 'Delete'),
+    ),
+  );
+
+  linkInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (linkInput.value.trim() && addLink(linkInput.value)) linkInput.value = '';
+    }
+  });
+
+  renderHead();
+  renderShared();
+  const wasDirty = edit.dirty;
+  edit.renderMedia();
+  edit.dirty = wasDirty;
+
+  drawer.hidden = false;
+  drawer.replaceChildren(headSlot, form);
+  if (edit.isNew) form.querySelector('input[type="text"]').focus({ preventScroll: true });
+}
+
+async function saveEdit(button) {
+  const edit = state.edit;
+  const m = edit.marker;
+  button.disabled = true;
+  button.textContent = 'Saving…';
+  try {
+    const media = [];
+    for (const item of m.media) {
+      const pending = edit.pending.get(item.id);
+      media.push(pending ? await store.uploadMedia(pending.blob, item.kind, m.id) : item);
+    }
+    const saved = await store.saveMarker({ ...m, title: m.title.trim(), notes: m.notes.trim(), loot: cleanLoot(m.loot), media });
+    state.markers.set(saved.id, saved);
+
+    if (edit.categoryLootDirty) {
+      const loot = cleanLoot(edit.categoryLoot);
+      await store.saveCategoryLoot(m.categoryId, loot);
+      state.categoryLoot[m.categoryId] = loot;
+    }
+    for (const old of edit.originalMedia) {
+      if (!media.some((x) => x.id === old.id)) store.deleteMedia(old).catch(() => {});
+    }
+
+    endEdit();
+    refreshKnownItems();
+    renderFilters();
+    select(saved.id);
+    toast(edit.isNew ? 'Point added' : 'Saved');
+  } catch (err) {
+    console.error(err);
+    toast(`Could not save: ${err.message || err}`, 'error');
+    button.disabled = false;
+    button.textContent = edit.isNew ? 'Add point' : 'Save';
+  }
+}
+
+async function deleteMarker(id) {
+  const m = state.markers.get(id);
+  if (!m || !window.confirm(`Delete "${markerName(m)}"? This cannot be undone.`)) return;
+  try {
+    await store.deleteMarker(id);
+    for (const item of m.media || []) store.deleteMedia(item).catch(() => {});
+    state.markers.delete(id);
+    endEdit();
+    closeDrawer();
+    renderFilters();
+    renderHint();
+    toast('Point deleted');
+  } catch (err) {
+    toast(`Could not delete: ${err.message || err}`, 'error');
+  }
+}
+
+/* -------------------------------------------------------- export/import */
+
+const blobToDataUrl = (blob) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+async function exportData() {
+  const markers = [];
+  for (const m of state.markers.values()) {
+    const media = [];
+    for (const item of m.media || []) {
+      if (item.blobId) {
+        const blob = await store.mediaBlob(item);
+        if (blob) media.push({ id: item.id, kind: item.kind, data: await blobToDataUrl(blob) });
+      } else media.push(item);
+    }
+    markers.push({ ...m, media });
+  }
+  const payload = { app: 'hungerhelper', version: 1, exportedAt: new Date().toISOString(), markers, categoryLoot: state.categoryLoot };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload)], { type: 'application/json' }));
+  const a = h('a', { href: url, download: `hungerhelper-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function importData(file) {
+  if (!store.canEdit()) {
+    toast('Sign in before importing.', 'error');
+    return;
+  }
+  try {
+    const payload = JSON.parse(await file.text());
+    if (payload.app !== 'hungerhelper' || !Array.isArray(payload.markers)) throw new Error('This is not a Hunger Helper export.');
+    let count = 0;
+    for (const raw of payload.markers) {
+      if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number' || !raw.mapId || !raw.categoryId) continue;
+      const id = /^[0-9a-f-]{36}$/i.test(raw.id || '') ? raw.id : crypto.randomUUID();
+      const media = [];
+      for (const item of Array.isArray(raw.media) ? raw.media : []) {
+        if (typeof item.data === 'string' && item.data.startsWith('data:')) {
+          const blob = await (await fetch(item.data)).blob();
+          media.push(await store.uploadMedia(blob, item.kind === 'video' ? 'video' : 'image', id));
+        } else if (typeof item.src === 'string' && /^https?:\/\//.test(item.src)) {
+          media.push({ id: item.id || crypto.randomUUID(), kind: ['image', 'video', 'link'].includes(item.kind) ? item.kind : 'link', src: item.src, path: item.path });
+        }
+      }
+      const saved = await store.saveMarker({
+        id,
+        mapId: String(raw.mapId),
+        x: clamp(raw.x, 0, 1),
+        y: clamp(raw.y, 0, 1),
+        categoryId: String(raw.categoryId),
+        title: String(raw.title || '').slice(0, 120),
+        spawnChance: typeof raw.spawnChance === 'number' ? clamp(raw.spawnChance, 0, 100) : null,
+        notes: String(raw.notes || ''),
+        loot: cleanLoot(Array.isArray(raw.loot) ? raw.loot : []),
+        media,
+      });
+      state.markers.set(saved.id, saved);
+      count += 1;
+    }
+    for (const [categoryId, loot] of Object.entries(payload.categoryLoot || {})) {
+      if (!Array.isArray(loot) || !loot.length) continue;
+      const cleaned = cleanLoot(loot);
+      await store.saveCategoryLoot(categoryId, cleaned);
+      state.categoryLoot[categoryId] = cleaned;
+    }
+    refreshKnownItems();
+    renderFilters();
+    renderResults();
+    syncPins();
+    renderHint();
+    toast(`Imported ${count} ${count === 1 ? 'point' : 'points'}`);
+  } catch (err) {
+    toast(`Import failed: ${err.message || err}`, 'error');
+  }
+}
+
+/* -------------------------------------------------------------- sign in */
+
+function openSignIn() {
+  $('#signin-error').hidden = true;
+  $('#signin').showModal();
+}
+
+function initSignIn() {
+  const dialog = $('#signin');
+  $('#signin-cancel').addEventListener('click', () => dialog.close());
+  $('#signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    try {
+      await store.signIn(form.email.value.trim(), form.password.value);
+      form.reset();
+      dialog.close();
+      toast('Signed in');
+    } catch (err) {
+      $('#signin-error').textContent = err.message || 'Could not sign in.';
+      $('#signin-error').hidden = false;
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+/* ----------------------------------------------------------------- hash */
+
+function writeHash() {
+  const next = `#/${state.mapId}${state.selectedId ? `/${state.selectedId}` : ''}`;
+  if (location.hash !== next) history.replaceState(null, '', next);
+}
+
+function readHash() {
+  const [, mapId, markerId] = location.hash.split('/');
+  return { mapId, markerId };
+}
+
+function applyHash() {
+  const { mapId, markerId } = readHash();
+  if (state.edit) return;
+  if (mapId && mapId !== state.mapId && state.maps.some((m) => m.id === mapId)) showMap(mapId);
+  if (markerId && state.markers.has(markerId)) select(markerId, { fly: true });
+}
+
+/* ----------------------------------------------------------------- boot */
+
+function onStoreEvent(event) {
+  if (event.type === 'auth') {
+    renderStatus();
+    renderHint();
+    if (state.selectedId && !state.edit) renderView(state.markers.get(state.selectedId));
+    return;
+  }
+  if (event.type === 'category-loot') {
+    state.categoryLoot[event.categoryId] = event.loot;
+  } else if (event.type === 'marker-upsert') {
+    const editing = state.edit && state.edit.marker.id === event.marker.id;
+    state.markers.set(event.marker.id, event.marker);
+    if (!editing) refreshPin(event.marker.id);
+  } else if (event.type === 'marker-delete') {
+    state.markers.delete(event.id);
+    if (state.selectedId === event.id && !state.edit) closeDrawer();
+    syncPins();
+  }
+  refreshKnownItems();
+  renderFilters();
+  renderResults();
+  renderHint();
+  if (state.selectedId && !state.edit && state.markers.has(state.selectedId)) renderView(state.markers.get(state.selectedId));
+}
+
+function initGlobalEvents() {
+  const search = $('#search');
+  search.addEventListener('input', () => {
+    state.query = search.value;
+    renderResults();
+    renderFilters();
+    syncPins();
+    if (state.selectedId && !state.edit) renderView(state.markers.get(state.selectedId));
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!$('#lightbox').hidden) {
+      if (e.key === 'Escape') closeLightbox();
+      else if (e.key === 'ArrowLeft') $('#lightbox').step(-1);
+      else if (e.key === 'ArrowRight') $('#lightbox').step(1);
+      return;
+    }
+    if (e.key === '/' && !typing) {
+      e.preventDefault();
+      search.focus();
+      search.select();
+    } else if (e.key === 'Escape') {
+      if ($('#signin').open) return;
+      if (!$('#context-menu').hidden) closeContextMenu();
+      else if (state.edit) cancelEdit();
+      else if (document.activeElement === search && search.value) {
+        search.value = '';
+        search.dispatchEvent(new Event('input'));
+      } else if (state.selectedId) closeDrawer();
+    }
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('#context-menu').hidden && !e.target.closest('#context-menu')) closeContextMenu();
+  });
+
+  document.addEventListener('paste', (e) => {
+    if (!state.edit) return;
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((f) => /^(image|video)\//.test(f.type));
+    if (files.length) {
+      e.preventDefault();
+      addFiles(files);
+    }
+  });
+
+  $('#import-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) importData(file);
+  });
+
+  $('#sidebar-toggle').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
+  window.addEventListener('hashchange', applyHash);
+  window.addEventListener('beforeunload', (e) => {
+    if (state.edit && state.edit.dirty) e.preventDefault();
+  });
+}
+
+async function boot() {
+  const [maps, groups] = await Promise.all([
+    fetch('data/maps.json').then((r) => r.json()),
+    fetch('data/categories.json').then((r) => r.json()),
+  ]);
+  state.maps = maps;
+  state.groups = groups;
+  for (const group of groups) for (const cat of group.items) state.categories.set(cat.id, cat);
+
+  if (config.supabaseUrl && config.supabaseKey) await loadScript('vendor/supabase/supabase.js');
+  store = createStore(config);
+  await store.init();
+  store.on(onStoreEvent);
+
+  initMap();
+  initSignIn();
+  initGlobalEvents();
+  renderStatus();
+
+  const { mapId } = readHash();
+  showMap(state.maps.some((m) => m.id === mapId) ? mapId : state.maps[0].id);
+
+  try {
+    const [markers, categoryLoot] = await Promise.all([store.listMarkers(), store.getCategoryLoot()]);
+    for (const m of markers) state.markers.set(m.id, m);
+    state.categoryLoot = categoryLoot;
+  } catch (err) {
+    console.error(err);
+    toast(`Could not load points: ${err.message || err}`, 'error');
+  }
+
+  refreshKnownItems();
+  renderFilters();
+  syncPins();
+  renderHint();
+  applyHash();
+  writeHash();
+}
+
+boot().catch((err) => {
+  console.error(err);
+  toast(`Something went wrong while loading: ${err.message || err}`, 'error');
+});
