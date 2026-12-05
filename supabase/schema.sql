@@ -45,6 +45,13 @@ drop trigger if exists category_loot_touch on public.category_loot;
 create trigger category_loot_touch before update on public.category_loot
   for each row execute function public.touch_updated_at();
 
+-- New Supabase projects do not open tables to the API by default, so grant access here.
+-- Row level security below still decides what each role may actually do.
+grant usage on schema public to anon, authenticated;
+grant select on public.markers, public.category_loot to anon, authenticated;
+grant insert, update, delete on public.markers to authenticated;
+grant insert, update on public.category_loot to authenticated;
+
 alter table public.markers enable row level security;
 alter table public.category_loot enable row level security;
 
