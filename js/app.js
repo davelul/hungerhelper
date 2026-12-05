@@ -232,6 +232,7 @@ function syncPins() {
     pin.on('click', () => {
       if (!state.edit) select(id);
     });
+    pin.on('contextmenu', (e) => onPinContextMenu(id, e));
     pin.addTo(map);
     pins.set(id, pin);
   }
@@ -549,13 +550,80 @@ function onContextMenu(e) {
     );
   }
 
+  placeMenu(menu, e.originalEvent);
+}
+
+function placeMenu(menu, pointer) {
   menu.hidden = false;
-  const { clientX, clientY } = e.originalEvent;
   const rect = menu.getBoundingClientRect();
-  menu.style.left = `${clamp(clientX, 8, window.innerWidth - rect.width - 8)}px`;
-  menu.style.top = `${clamp(clientY, 8, window.innerHeight - rect.height - 8)}px`;
+  menu.style.left = `${clamp(pointer.clientX, 8, window.innerWidth - rect.width - 8)}px`;
+  menu.style.top = `${clamp(pointer.clientY, 8, window.innerHeight - rect.height - 8)}px`;
   const first = menu.querySelector('button');
   if (first) first.focus({ preventScroll: true });
+}
+
+const linkFor = (m) => `${location.origin}${location.pathname}#/${m.mapId}/${m.id}`;
+
+async function copyLink(m) {
+  try {
+    await navigator.clipboard.writeText(linkFor(m));
+    toast('Link copied');
+  } catch {
+    toast('Could not copy. Open the point and copy the address instead.');
+  }
+}
+
+// Right-click on an existing point: quick actions without opening the panel first.
+function onPinContextMenu(id, e) {
+  L.DomEvent.preventDefault(e.originalEvent);
+  closeContextMenu();
+  const m = state.markers.get(id);
+  if (!m) return;
+  if (state.edit) {
+    toast('Save or cancel the point you are editing first.');
+    return;
+  }
+  const cat = categoryOf(m);
+  const item = (label, action, extra = '') =>
+    h(
+      'button',
+      {
+        type: 'button',
+        role: 'menuitem',
+        class: extra,
+        onclick: () => {
+          closeContextMenu();
+          action();
+        },
+      },
+      label,
+    );
+
+  const menu = $('#context-menu');
+  menu.replaceChildren(
+    h(
+      'div',
+      { class: 'menu-head' },
+      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      h('div', null, h('p', { class: 'menu-title' }, markerName(m)), m.title ? h('p', { class: 'muted' }, cat.name) : null),
+    ),
+    h(
+      'div',
+      { class: 'menu-list' },
+      item('Open details', () => select(id)),
+      store.canEdit()
+        ? [
+            item('Edit', () => {
+              select(id);
+              startEdit(state.markers.get(id));
+            }),
+            item('Delete', () => deleteMarker(id), 'danger'),
+          ]
+        : item('Sign in to edit', openSignIn),
+      item('Copy link', () => copyLink(m)),
+    ),
+  );
+  placeMenu(menu, e.originalEvent);
 }
 
 /* --------------------------------------------------------------- drawer */
@@ -607,7 +675,7 @@ function lootTable(title, list, tokens) {
   return h(
     'section',
     { class: 'block' },
-    h('h3', null, title),
+    h('h3', { class: 'loot-head' }, h('span', null, title), h('span', null, 'Chance')),
     h(
       'ul',
       { class: 'loot' },
@@ -644,12 +712,12 @@ function renderView(m) {
             'div',
             { class: 'stat' },
             h('span', { class: 'stat-value' }, formatChance(m.spawnChance)),
-            h('span', { class: 'stat-label' }, 'spawn chance at this spot'),
+            h('span', { class: 'stat-label' }, 'chance that this spawns here'),
           )
         : null,
       media.length ? gallery(media) : null,
-      lootTable('Found here', m.loot, tokens),
-      lootTable(`Found in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
+      lootTable('Loot at this spot', m.loot, tokens),
+      lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
       m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       !media.length && !(m.loot || []).length && !m.notes && (m.spawnChance === null || m.spawnChance === undefined)
         ? h('p', { class: 'muted' }, 'No details yet.')
@@ -659,22 +727,8 @@ function renderView(m) {
       'footer',
       { class: 'drawer-actions' },
       store.canEdit() ? h('button', { type: 'button', class: 'btn primary', onclick: () => startEdit(m) }, 'Edit') : null,
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn',
-          onclick: async () => {
-            try {
-              await navigator.clipboard.writeText(location.href);
-              toast('Link copied');
-            } catch {
-              toast('Copy the link from the address bar.');
-            }
-          },
-        },
-        'Copy link',
-      ),
+      h('button', { type: 'button', class: 'btn', onclick: () => copyLink(m) }, 'Copy link'),
+      store.canEdit() ? h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, 'Delete') : null,
     ),
   );
 }
@@ -1007,7 +1061,7 @@ function renderEdit() {
       h(
         'details',
         { class: 'shared', open: edit.categoryLoot.length > 0 },
-        h('summary', null, `Found in every ${cat.name.toLowerCase()}`),
+        h('summary', null, `Loot in every ${cat.name.toLowerCase()}`),
         h('p', { class: 'muted' }, `Shared by all ${cat.name.toLowerCase()} points on every map.`),
         lootEditor(edit.categoryLoot, () => {
           edit.categoryLootDirty = true;
@@ -1162,7 +1216,7 @@ function renderEdit() {
           ),
         ),
       ),
-      h('div', { class: 'field' }, h('span', null, 'Found here'), lootEditor(m.loot, touch)),
+      h('div', { class: 'field' }, h('span', null, 'Loot at this spot'), lootEditor(m.loot, touch)),
       sharedSlot,
       h(
         'label',
@@ -1249,9 +1303,12 @@ async function deleteMarker(id) {
     await store.deleteMarker(id);
     for (const item of m.media || []) store.deleteMedia(item).catch(() => {});
     state.markers.delete(id);
-    endEdit();
-    closeDrawer();
+    if (state.edit && state.edit.marker.id === id) endEdit();
+    if (state.selectedId === id) closeDrawer();
+    syncPins();
+    refreshKnownItems();
     renderFilters();
+    renderResults();
     renderHint();
     toast('Point deleted');
   } catch (err) {

@@ -653,6 +653,45 @@ main:has(#drawer:not([hidden])) #zoom-controls {
   font: 600 16px var(--serif);
 }
 
+.menu-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.menu-head .menu-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-list button {
+  padding: 8px 10px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+.menu-list button:hover,
+.menu-list button:focus-visible {
+  background: var(--panel-3);
+}
+
+.menu-list button.danger {
+  color: var(--danger);
+}
+
+#context-menu:has(.menu-list) {
+  width: 230px;
+}
+
 .menu-group-title {
   margin: 8px 0 4px;
   color: var(--muted);
@@ -785,6 +824,12 @@ label.field {
 
 .block h3 {
   margin-bottom: 6px;
+}
+
+.loot-head {
+  display: flex;
+  justify-content: space-between;
+  padding-right: 8px;
 }
 
 .loot {
