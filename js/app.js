@@ -916,12 +916,20 @@ async function open3d() {
     const [{ createView3d }, z] = await Promise.all([import('./view3d.js'), heights || fetch('data/spots-z.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
     heights = z || { maps: {} };
     if (threeJob !== job) return null;
-    const first = ['base', 'ground', 'water', 'built', 'loot', ...(light ? [] : ['props', 'plants'])];
+    const first = ['base', 'ground', 'water', 'built', ...(light ? [] : ['props', 'plants'])];
     const view = await createView3d(stage3d, {
       def: { ...def, sceneBytes: first.reduce((sum, kind) => sum + (sizes[kind] || 0), 0) },
       light,
       onCut: () => renderLayers3d(),
       onFree: () => renderLayers3d(),
+      // the models and textures around the eye are on their way
+      onNear: (busy) => {
+        let note = stage3d.querySelector('.v3-near');
+        if (busy && !note) {
+          note = h('div', { class: 'v3-near', role: 'status' }, 'Fetching the surroundings');
+          stage3d.append(note);
+        } else if (!busy && note) note.remove();
+      },
       onPick: (id) => {
         if (state.edit) return;
         tip.hidden = true;

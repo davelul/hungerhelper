@@ -1,26 +1,32 @@
-// The map in three dimensions, built from the game's own models (data/3d/<map>/*.bin, written by geo3d.py).
+// The map in three dimensions, built from the game's own models.
 // Loaded only when somebody asks for it: three.js and the scene files stay off the wire until then.
 //
-// The look follows the sheet: no textures of the game, the engraved map lies over every face that looks up,
-// walls and trunks are plain paper, and the points of the map stand at their true height.
+// Two scenes lie over each other. From afar the whole map is drawn from a few files (data/3d/<map>/*.bin, written
+// by geo3d.py): every model cut down to a few faces and coloured by its materials, with the engraved sheet over the
+// ground. Close to the eye the map is drawn square by square (a hundred metres each) from the models as the game
+// has them, with the game's textures (data/3d/<map>/near/, data/3d/lib/, data/3d/tex/, written by near3d.py);
+// where a square stands in full, the far scene steps aside.
 import * as THREE from '../vendor/three/three.module.js';
 import { MapControls } from '../vendor/three/MapControls.js';
 
 const ORI = { 0: [0, -1, 1, 0], 1: [0, 1, -1, 0], 2: [1, 0, 0, 1], 3: [-1, 0, 0, -1] };
-export const KINDS = ['base', 'ground', 'water', 'built', 'loot', 'props', 'plants'];
+export const KINDS = ['base', 'ground', 'water', 'built', 'props', 'plants'];
 
-// What a side face is painted with, and how much of the sheet shows on a face that looks up.
+// The far scene. `tone` is used where a file carries no colours, `sheet` is how much of the drawn sheet lies over a
+// face that looks up when the eye is far off, `own` how much of the thing's own colour shows close up, and `mask`
+// which channel of the map of squares says that the close scene has taken over.
 const LOOK = {
   // a plain sheet under the ground kit, which has gaps between its pieces
-  base: { side: 0x6f6757, top: 0xffffff, sheet: 1 },
-  ground: { side: 0x6f6757, top: 0xffffff, sheet: 1 },
-  water: { side: 0x4c5a5e, top: 0xb7c6c6, sheet: 1 },
-  built: { side: 0xcbc1a9, top: 0x7f7767, sheet: 0 },
-  props: { side: 0x8f856f, top: 0xa59b85, sheet: 0 },
-  // chests, cupboards and the other things that hold loot: the one accent of the site, so they are found at once
-  loot: { side: 0xb08a45, top: 0xd9b76e, sheet: 0 },
-  plants: { side: 0x5d6150, top: 0x7b7f69, sheet: 0 },
+  base: { tone: 0x6a6450, sheet: 1, own: 0.8, mask: [0, 0, 0, 0] },
+  ground: { tone: 0x6f6757, sheet: 1, own: 1, mask: [1, 0, 0, 0] },
+  water: { tone: 0x2f6d7c, sheet: 1, own: 0.85, mask: [1, 0, 0, 0] },
+  built: { tone: 0xcbc1a9, sheet: 0, own: 1, mask: [0, 1, 0, 0] },
+  props: { tone: 0x8f856f, sheet: 0, own: 1, mask: [0, 0, 1, 0] },
+  plants: { tone: 0x5d6150, sheet: 0, own: 1, mask: [0, 0, 0, 1] },
 };
+// The letters of the close scene (near3d.py) and the kind each belongs to.
+const LETTER = { g: 'ground', w: 'water', b: 'built', p: 'props', t: 'plants' };
+const CHANNEL = { ground: 0, water: 0, built: 1, props: 2, plants: 3 };
 
 // World of the game (cm, z up) and the page (m, y up): x stays, y and z change places.
 export function worldOf(def, x, y) {
@@ -32,19 +38,40 @@ export function worldOf(def, x, y) {
   return [(a * u + c * v) / 100, (b * u + d * v) / 100];
 }
 
-function sheetMaterial(kind, sheet, fit, size, cut, cutHeight) {
+// The open storey: the floor is in shade and what stands on it comes up into the light.
+const CUT_SHADE = 'if (cutHeight < 1.0e5) diffuseColor.rgb *= mix(0.56, 1.08, smoothstep(cutHeight - 2.35, cutHeight - 0.5, vWorld.y));';
+
+function farMaterial(kind, head, env) {
   const look = LOOK[kind];
-  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide, clippingPlanes: [cut] });
+  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide, clippingPlanes: [env.cut] });
+  material.defines = { TINTED: head.c ? 1 : 0, SQUARES: head.s ? 1 : 0 };
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.sheet = { value: sheet };
-    shader.uniforms.fit = { value: fit };
-    shader.uniforms.sheetSize = { value: size };
-    shader.uniforms.sideTone = { value: new THREE.Color(look.side) };
-    shader.uniforms.topTone = { value: new THREE.Color(look.top) };
+    shader.uniforms.sheet = { value: env.sheet };
+    shader.uniforms.fit = { value: env.fit };
+    shader.uniforms.sheetSize = { value: env.size };
+    shader.uniforms.tone = { value: new THREE.Color(look.tone) };
     shader.uniforms.sheetShare = { value: look.sheet };
-    shader.uniforms.cutHeight = cutHeight;
+    shader.uniforms.ownShare = { value: look.own };
+    shader.uniforms.cutHeight = env.cutHeight;
+    shader.uniforms.squares = env.squares;
+    shader.uniforms.squareCols = env.squareCols;
+    shader.uniforms.squareOf = { value: new THREE.Vector4(...look.mask) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWorld;
+        #if TINTED == 1
+          attribute vec4 tint;
+          varying vec3 vTint;
+        #endif
+        #if SQUARES == 1
+          attribute float square;
+          uniform sampler2D squares;
+          uniform float squareCols;
+          uniform vec4 squareOf;
+        #endif`,
+      )
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -52,19 +79,31 @@ function sheetMaterial(kind, sheet, fit, size, cut, cutHeight) {
         #ifdef USE_INSTANCING
           wp = instanceMatrix * wp;
         #endif
-        vWorld = (modelMatrix * wp).xyz;`,
+        vWorld = (modelMatrix * wp).xyz;
+        #if TINTED == 1
+          vTint = tint.rgb;
+        #endif
+        #if SQUARES == 1
+          // where the close scene stands in full, this one steps aside
+          float row = floor((square + 0.5) / squareCols);
+          vec4 taken = texelFetch(squares, ivec2(int(square - row * squareCols + 0.5), int(row)), 0);
+          if (dot(taken, squareOf) > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        #endif`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vWorld;
+        #if TINTED == 1
+          varying vec3 vTint;
+        #endif
         uniform sampler2D sheet;
         uniform vec4 fit;
         uniform vec4 sheetSize;
-        uniform vec3 sideTone;
-        uniform vec3 topTone;
+        uniform vec3 tone;
         uniform float sheetShare;
+        uniform float ownShare;
         uniform float cutHeight;`,
       )
       .replace(
@@ -72,36 +111,123 @@ function sheetMaterial(kind, sheet, fit, size, cut, cutHeight) {
         `#include <color_fragment>
         vec3 up = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         float facing = abs(up.y);
+        #if TINTED == 1
+          vec3 own = pow(vTint, vec3(2.2)) * 1.45;
+        #else
+          vec3 own = tone;
+        #endif
         // metres to the pixels of the sheet, then to a place on it
         vec2 px = sheetSize.zw + vec2(fit.x * vWorld.x + fit.y * vWorld.z, fit.z * vWorld.x + fit.w * vWorld.z);
         vec2 uv = vec2(px.x / sheetSize.x, 1.0 - px.y / sheetSize.y);
         vec3 paper = texture2D(sheet, uv).rgb;
         vec2 edge = smoothstep(vec2(0.0), vec2(0.012), uv) * smoothstep(vec2(0.0), vec2(0.012), 1.0 - uv);
         float inside = edge.x * edge.y;
-        vec3 top = mix(topTone, paper * topTone, sheetShare);
-        top = mix(vec3(0.085, 0.078, 0.066), top, mix(1.0, inside, sheetShare));
+        // the drawn sheet from afar, the thing's own colour as the eye comes near
+        float close = 1.0 - smoothstep(160.0, 620.0, distance(vWorld, cameraPosition));
+        vec3 drawn = mix(vec3(0.085, 0.078, 0.066), paper, inside);
         float t = smoothstep(0.42, 0.74, facing);
-        diffuseColor.rgb = mix(sideTone * mix(vec3(1.0), paper, 0.35 * inside), top, t);
-        // an open storey: the floor is in shade and what stands on it comes up into the light
-        if (cutHeight < 1.0e5) diffuseColor.rgb *= mix(0.56, 1.08, smoothstep(cutHeight - 2.35, cutHeight - 0.5, vWorld.y));`,
+        vec3 top = mix(own, mix(drawn, own, close * ownShare), sheetShare);
+        vec3 side = own * mix(vec3(0.86), 0.86 * mix(vec3(1.0), paper, 0.3 * inside), sheetShare);
+        diffuseColor.rgb = mix(side, top, t);
+        ${CUT_SHADE}`,
       );
   };
   return material;
 }
 
-function parseScene(buffer) {
+// The close scene: the game's texture (or a plain colour) with the light of the day on it.
+function nearMaterial(env, { colour, cutout }) {
+  const material = new THREE.MeshLambertMaterial({ color: colour, side: THREE.DoubleSide, clippingPlanes: [env.cut], alphaTest: cutout ? 0.42 : 0 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.cutHeight = env.cutHeight;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWorld;').replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>
+      vec4 wp = vec4(transformed, 1.0);
+      #ifdef USE_BATCHING
+        wp = batchingMatrix * wp;
+      #endif
+      vWorld = (modelMatrix * wp).xyz;`,
+    );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nuniform float cutHeight;')
+      // a face is lit from the side it is seen from, whichever way round the model (or a mirrored copy of it) has it
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = dot(vNormal, vNormal) > 1.0e-6 ? normalize(vNormal) : normalize(vViewPosition);\nif (dot(normal, vViewPosition) < 0.0) normal = -normal;')
+      // the game's pictures are painted for a brighter sun than this page has
+      .replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb *= 1.7;\n${CUT_SHADE}`);
+  };
+  return material;
+}
+
+const UNIT_BOX = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
+const UNIT_SPHERE = new THREE.Sphere(new THREE.Vector3(0.5, 0.5, 0.5), 0.8661);
+const pad4 = (n) => n + ((4 - (n % 4)) % 4);
+function readHead(buffer, magic) {
   const view = new DataView(buffer);
-  if (view.getUint32(0, true) !== 0x44335348) throw new Error('Not a scene file');
-  const headLength = view.getUint32(4, true);
-  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, headLength)));
-  let at = 8 + headLength;
-  const pad = (n) => n + ((4 - (n % 4)) % 4);
+  if (view.getUint32(0, true) !== magic) throw new Error('Not a scene file');
+  const length = view.getUint32(4, true);
+  return { head: JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, length))), at: 8 + length };
+}
+
+function parseScene(buffer) {
+  const { head, at: start } = readHead(buffer, 0x44335348);
+  let at = start;
   for (const m of head.meshes) {
     m.positions = new Uint16Array(buffer, at, m.v * 3);
-    at += pad(m.v * 6);
+    at += pad4(m.v * 6);
+    if (head.c) {
+      m.tint = new Uint8Array(buffer, at, m.v * 4);
+      at += m.v * 4;
+    }
     m.index = m.w ? new Uint32Array(buffer, at, m.t * 3) : new Uint16Array(buffer, at, m.t * 3);
-    at += pad(m.t * 3 * (m.w ? 4 : 2));
+    at += pad4(m.t * 3 * (m.w ? 4 : 2));
   }
+  // a place is a 3 x 3 matrix and a translation, and in a file that knows its squares the number of the square
+  head.stride = head.s ? 13 : 12;
+  for (const m of head.meshes) {
+    m.places = new Float32Array(buffer, at, m.n * head.stride);
+    at += m.n * head.stride * 4;
+  }
+  return head;
+}
+
+// One model of the library: its parts, each with one texture or colour.
+function parseModel(buffer) {
+  const { head, at: start } = readHead(buffer, 0x4c335348);
+  let at = start;
+  for (const p of head.parts) {
+    const positions = new Uint16Array(buffer, at, p.v * 3);
+    at += pad4(p.v * 6);
+    const packed = new Int8Array(buffer, at, p.v * 4);
+    at += p.v * 4;
+    const half = new Uint16Array(buffer, at, p.v * 2);
+    at += p.v * 4;
+    const index = p.w ? new Uint32Array(buffer, at, p.t * 3) : new Uint16Array(buffer, at, p.t * 3);
+    at += pad4(p.t * 3 * (p.w ? 4 : 2));
+    const normals = new Int8Array(p.v * 3);
+    for (let i = 0; i < p.v; i += 1) {
+      normals[i * 3] = packed[i * 4];
+      normals[i * 3 + 1] = packed[i * 4 + 1];
+      normals[i * 3 + 2] = packed[i * 4 + 2];
+    }
+    const uv = new Float32Array(p.v * 2);
+    for (let i = 0; i < uv.length; i += 1) uv[i] = THREE.DataUtils.fromHalfFloat(half[i]);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3, true));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3, true));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    geometry.boundingBox = UNIT_BOX;
+    geometry.boundingSphere = UNIT_SPHERE;
+    p.geometry = geometry;
+  }
+  return head;
+}
+
+// Which models stand where in one square of the close scene.
+function parseSquare(buffer) {
+  const { head, at: start } = readHead(buffer, 0x4e335348);
+  let at = start;
   for (const m of head.meshes) {
     m.places = new Float32Array(buffer, at, m.n * 12);
     at += m.n * 48;
@@ -132,11 +258,9 @@ async function fetchWithProgress(url, onBytes) {
   return out.buffer;
 }
 
-// One kind of the scene as instanced meshes. A model that stands in many places is cut into squares of the map,
+// One kind of the far scene as instanced meshes. A model that stands in many places is cut into squares of the map,
 // so that what lies outside the view is not drawn.
 const SQUARE = 260;
-const UNIT_BOX = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
-const UNIT_SPHERE = new THREE.Sphere(new THREE.Vector3(0.5, 0.5, 0.5), 0.8661);
 function buildKind(head, material, reach = 0) {
   const group = new THREE.Group();
   const matrix = new THREE.Matrix4();
@@ -144,14 +268,16 @@ function buildKind(head, material, reach = 0) {
   for (const m of head.meshes) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(m.positions, 3, true));
+    if (m.tint) geometry.setAttribute('tint', new THREE.BufferAttribute(m.tint, 4, true));
     geometry.setIndex(new THREE.BufferAttribute(m.index, 1));
     geometry.boundingBox = UNIT_BOX;
     geometry.boundingSphere = UNIT_SPHERE;
     const [lx, ly, lz, sx, sy, sz] = m.b;
     const p = m.places;
+    const stride = head.stride;
     const squares = new Map();
     for (let i = 0; i < m.n; i += 1) {
-      const key = m.n < 48 ? 0 : Math.floor(p[i * 12 + 9] / SQUARE) * 64 + Math.floor(p[i * 12 + 11] / SQUARE);
+      const key = m.n < 48 ? 0 : Math.floor(p[i * stride + 9] / SQUARE) * 64 + Math.floor(p[i * stride + 11] / SQUARE);
       if (!squares.has(key)) squares.set(key, []);
       squares.get(key).push(i);
     }
@@ -166,8 +292,10 @@ function buildKind(head, material, reach = 0) {
     if (rest.length) squares.set('rest', rest);
     for (const list of squares.values()) {
       const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+      const square = head.s ? new Float32Array(list.length) : null;
       list.forEach((i, n) => {
-        const o = i * 12;
+        const o = i * stride;
+        if (square) square[n] = p[o + 12];
         const a = p[o], b = p[o + 1], c = p[o + 2], d = p[o + 3], e = p[o + 4], f = p[o + 5], g = p[o + 6], hh = p[o + 7], k = p[o + 8];
         // the place of the model, with the unpacking of its 16-bit positions folded in
         matrix.set(
@@ -179,6 +307,16 @@ function buildKind(head, material, reach = 0) {
         mesh.setMatrixAt(n, matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
+      // one geometry serves several meshes, so the square of each copy hangs on a geometry of the mesh's own
+      if (square) {
+        const own = new THREE.BufferGeometry();
+        for (const [name, attribute] of Object.entries(geometry.attributes)) own.setAttribute(name, attribute);
+        own.setIndex(geometry.index);
+        own.boundingBox = UNIT_BOX;
+        own.boundingSphere = UNIT_SPHERE;
+        own.setAttribute('square', new THREE.InstancedBufferAttribute(square, 1));
+        mesh.geometry = own;
+      }
       mesh.matrixAutoUpdate = false;
       mesh.computeBoundingSphere();
       // a thing of one metre is a few pixels at 300 m: beyond that it is left out
@@ -237,7 +375,7 @@ const SPOT_FRAGMENT = `
     #include <colorspace_fragment>
   }`;
 
-export async function createView3d(host, { def, onPick, onHover, onProgress, onCut, onFree, light = false }) {
+export async function createView3d(host, { def, onPick, onHover, onProgress, onCut, onFree, onNear, light = false }) {
   const canvas = document.createElement('canvas');
   host.append(canvas);
   let renderer;
@@ -308,7 +446,12 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   const size = new THREE.Vector4(def.width, def.height, cx, cy);
 
   const groups = {};
-  const shown = { base: true, ground: true, water: true, built: true, loot: true, props: !light, plants: !light };
+  const shown = { base: true, ground: true, water: true, built: true, props: !light, plants: !light };
+  // which squares the close scene has taken over, a channel per kind (see CHANNEL); set when `near.json` is read
+  const squares = { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) };
+  const squareCols = { value: 1 };
+  squares.value.needsUpdate = true;
+  const env = { sheet, fit, size, cut, cutHeight, squares, squareCols };
   const loading = new Map();
   const totals = { bytes: 0, of: def.sceneBytes || 0 };
 
@@ -400,7 +543,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       .then((buffer) => {
         const head = parseScene(buffer);
         if (kind === 'base') terrain = heightField(head);
-        const group = buildKind(head, sheetMaterial(kind, sheet, fit, size, cut, cutHeight), kind === 'props' || kind === 'built' ? 260 : kind === 'plants' || kind === 'loot' ? 420 : 0);
+        const group = buildKind(head, farMaterial(kind, head, env), kind === 'props' ? 320 : kind === 'built' ? 260 : kind === 'plants' ? 420 : 0);
         group.visible = shown[kind];
         groups[kind] = group;
         scene.add(group);
@@ -412,6 +555,235 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       });
     loading.set(kind, job);
     return job;
+  }
+
+  /* ------------------------------------------------------- the close scene */
+
+  // Squares of a hundred metres around what the eye looks at, each drawn from the game's models and textures.
+  const NEAR = {
+    // how far from the eye's aim a square is fetched, and how far it stays before it is put away (metres)
+    reach: light ? 105 : 175,
+    // a square stays this much further out than it is fetched, so that the edge does not flicker
+    keep: 100,
+    // on a machine that draws slowly the reach comes down in steps, to this at least
+    least: 70,
+    // the eye must be this close to the ground it looks at
+    height: light ? 260 : 460,
+    // squares kept ready at most; the furthest go first
+    most: light ? 14 : 40,
+    // a phone draws the trees of the far scene only
+    kinds: light ? ['ground', 'water', 'built', 'props'] : ['ground', 'water', 'built', 'props', 'plants'],
+  };
+  let grid = null;
+  let reach = NEAR.reach;
+  const library = `${def.scene.replace(/\/[^/]+$/, '')}`;
+  const models = new Map();
+  const textures = new Map();
+  const materials = new Map();
+  const tiles = new Map();
+  let texIndex = null;
+  let nearBusy = 0;
+  let nearBytes = 0;
+  let gone = false;
+  const fetchBuffer = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    const buffer = await res.arrayBuffer();
+    nearBytes += buffer.byteLength;
+    return buffer;
+  };
+  const nearReady = Promise.all([
+    fetch(`${def.scene}/near.json`).then((r) => (r.ok ? r.json() : null)),
+    fetch(`${library}/tex/index.json`).then((r) => (r.ok ? r.json() : null)),
+  ])
+    .then(([index, tex]) => {
+      if (!index || !tex || gone) return;
+      texIndex = tex;
+      grid = { ...index, has: new Set(index.tiles), mask: new Uint8Array(index.nx * index.nz * 4) };
+      squares.value.dispose();
+      squares.value = new THREE.DataTexture(grid.mask, grid.nx, grid.nz, THREE.RGBAFormat, THREE.UnsignedByteType);
+      squares.value.magFilter = squares.value.minFilter = THREE.NearestFilter;
+      squares.value.needsUpdate = true;
+      squareCols.value = grid.nx;
+      touch();
+    })
+    .catch(() => {});
+
+  function model(id) {
+    if (!models.has(id)) {
+      models.set(
+        id,
+        fetchBuffer(`${library}/lib/${id}.bin`)
+          .then(parseModel)
+          .catch((err) => {
+            models.delete(id);
+            throw err;
+          }),
+      );
+    }
+    return models.get(id);
+  }
+  // One material per texture (or plain colour). It shows the mean colour of its texture until the picture is there.
+  function materialOf(part) {
+    const key = part.x >= 0 ? `t${part.x}` : `c${part.c}${part.a}`;
+    if (materials.has(key)) return materials.get(key);
+    const entry = part.x >= 0 ? texIndex[part.x] : null;
+    const material = nearMaterial(env, { colour: new THREE.Color(`#${entry ? entry.c : part.c}`), cutout: entry ? entry.a : part.a });
+    materials.set(key, material);
+    if (entry) {
+      new THREE.TextureLoader().load(`${library}/tex/${part.x}.webp`, (map) => {
+        if (gone) return map.dispose();
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        // the game's pictures run from the top down
+        map.flipY = false;
+        map.anisotropy = Math.min(light ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+        textures.set(part.x, map);
+        material.map = map;
+        material.color.set(0xffffff);
+        material.needsUpdate = true;
+        touch();
+      });
+    }
+    return material;
+  }
+
+  const fold = new THREE.Matrix4();
+  async function loadTile(id) {
+    // a kind that is switched off is not fetched; the square is built anew when it is switched on
+    const had = NEAR.kinds.filter((kind) => shown[kind]);
+    const tile = { id, state: 'loading', group: new THREE.Group(), kinds: {}, had, batches: 0, triangles: 0 };
+    tiles.set(id, tile);
+    nearBusy += 1;
+    if (onNear && nearBusy === 1) onNear(true);
+    try {
+      const head = parseSquare(await fetchBuffer(`${def.scene}/near/${id}.bin`));
+      const wanted = head.meshes.filter((m) => had.includes(LETTER[m.k]));
+      const parsed = await Promise.all(wanted.map((m) => model(m.m)));
+      if (gone || !tiles.has(id)) return;
+      // what shares a kind and a material goes into one batch: a single draw however many models it holds
+      const lots = new Map();
+      wanted.forEach((m, n) => {
+        for (const part of parsed[n].parts) {
+          const material = materialOf(part);
+          const key = `${m.k}|${material.id}`;
+          if (!lots.has(key)) lots.set(key, { kind: LETTER[m.k], material, items: [], count: 0, vertices: 0, indices: 0 });
+          const lot = lots.get(key);
+          lot.items.push({ part, places: m.places, n: m.n });
+          lot.count += m.n;
+          lot.vertices += part.v;
+          lot.indices += part.t * 3;
+          tile.triangles += part.t * m.n;
+        }
+      });
+      for (const lot of lots.values()) {
+        const batch = new THREE.BatchedMesh(lot.count, lot.vertices, lot.indices, lot.material);
+        batch.sortObjects = false;
+        for (const { part, places: p, n } of lot.items) {
+          const shape = batch.addGeometry(part.geometry);
+          const [lx, ly, lz, sx, sy, sz] = part.b;
+          for (let i = 0; i < n; i += 1) {
+            const o = i * 12;
+            const a = p[o], b = p[o + 1], c = p[o + 2], d = p[o + 3], e = p[o + 4], f = p[o + 5], g = p[o + 6], hh = p[o + 7], k = p[o + 8];
+            // the place of the model, with the unpacking of its 16-bit positions folded in
+            fold.set(
+              a * sx, b * sy, c * sz, a * lx + b * ly + c * lz + p[o + 9],
+              d * sx, e * sy, f * sz, d * lx + e * ly + f * lz + p[o + 10],
+              g * sx, hh * sy, k * sz, g * lx + hh * ly + k * lz + p[o + 11],
+              0, 0, 0, 1,
+            );
+            batch.setMatrixAt(batch.addInstance(shape), fold);
+          }
+        }
+        batch.matrixAutoUpdate = false;
+        batch.computeBoundingBox();
+        batch.computeBoundingSphere();
+        if (!tile.kinds[lot.kind]) {
+          tile.kinds[lot.kind] = new THREE.Group();
+          tile.kinds[lot.kind].visible = shown[lot.kind];
+          tile.group.add(tile.kinds[lot.kind]);
+        }
+        tile.kinds[lot.kind].add(batch);
+        tile.batches += 1;
+      }
+      tile.state = 'ready';
+      tile.group.visible = false;
+      scene.add(tile.group);
+      placeTiles();
+    } catch (err) {
+      tiles.delete(id);
+    } finally {
+      nearBusy -= 1;
+      if (onNear && !nearBusy && !gone) onNear(false);
+      touch();
+    }
+  }
+  function dropTile(tile) {
+    scene.remove(tile.group);
+    tile.group.traverse((obj) => {
+      if (obj.isBatchedMesh) obj.dispose();
+    });
+    tiles.delete(tile.id);
+  }
+
+  // Where the eye is busy: the place it circles, or in free look the ground a little ahead of it.
+  const aimAt = new THREE.Vector3();
+  function aim3() {
+    // on the way somewhere, the squares of the place the eye is going to are fetched, not those it passes over
+    if (flight) return aimAt.copy(flight.to);
+    if (!free) return aimAt.copy(controls.target);
+    camera.getWorldDirection(aimAt);
+    const hit = groundHit(camera.position, aimAt, 90);
+    if (hit) return aimAt.copy(hit);
+    return aimAt.multiplyScalar(60).add(camera.position);
+  }
+  const centreOf = (id, out) => out.set(grid.x0 + ((id % grid.nx) + 0.5) * grid.t, 0, grid.z0 + (Math.floor(id / grid.nx) + 0.5) * grid.t);
+  const centre = new THREE.Vector3();
+  let nearOn = false;
+  // Which squares are shown, which are fetched and which are put away, for where the eye is now.
+  function placeTiles() {
+    if (!grid) return;
+    const at = aim3();
+    const height = flight ? flight.offset.length() : free ? Math.abs(camera.position.y - heightAt(camera.position.x, camera.position.z)) : camera.position.distanceTo(controls.target);
+    nearOn = height < NEAR.height;
+    const flat = (id) => {
+      centreOf(id, centre);
+      return Math.hypot(centre.x - at.x, centre.z - at.z);
+    };
+    grid.mask.fill(0);
+    for (const tile of tiles.values()) {
+      if (tile.state !== 'ready') continue;
+      const on = nearOn && flat(tile.id) < reach + NEAR.keep;
+      tile.group.visible = on;
+      if (!on) continue;
+      for (const [kind, group] of Object.entries(tile.kinds)) group.visible = shown[kind];
+      // the far scene steps aside for every kind this square draws, also where the square has nothing of that kind
+      for (const kind of tile.had) if (shown[kind]) grid.mask[tile.id * 4 + CHANNEL[kind]] = 255;
+    }
+    squares.value.needsUpdate = true;
+    if (nearOn) {
+      const ix = Math.floor((at.x - grid.x0) / grid.t), iz = Math.floor((at.z - grid.z0) / grid.t);
+      const span = Math.ceil(reach / grid.t) + 1;
+      const want = [];
+      for (let z = iz - span; z <= iz + span; z += 1) {
+        for (let x = ix - span; x <= ix + span; x += 1) {
+          if (x < 0 || z < 0 || x >= grid.nx || z >= grid.nz) continue;
+          const id = z * grid.nx + x;
+          if (!grid.has.has(id) || tiles.has(id)) continue;
+          const d = flat(id);
+          if (d < reach + grid.t * 0.5) want.push([d, id]);
+        }
+      }
+      want.sort((p, q) => p[0] - q[0]);
+      for (const [, id] of want) {
+        if (nearBusy >= 3) break;
+        loadTile(id);
+      }
+    }
+    if (tiles.size > NEAR.most) {
+      const far = [...tiles.values()].filter((t) => t.state === 'ready' && !t.group.visible).sort((p, q) => flat(q.id) - flat(p.id));
+      for (const tile of far.slice(0, tiles.size - NEAR.most)) dropTile(tile);
+    }
   }
 
   /* ------------------------------------------------------------ the points */
@@ -470,7 +842,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   }
 
   // How far above the floor of a point the cut is made: over the furniture, under the ceiling.
-  const STOREY = 2;
+  const STOREY = 1.7;
   // How far the eye may be from what it looks at before the roofs are put back (metres).
   const CUT_REACH = 140;
   // The roofs open by themselves when the eye comes this close, and close again when it is this far off.
@@ -751,6 +1123,8 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   let lastFrame = performance.now();
   let frames = 0;
   let lastMs = 0;
+  let slow = 0;
+  let wasDirty = false;
   function frame(now) {
     if (!running) return;
     requestAnimationFrame(frame);
@@ -763,6 +1137,15 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       dirty = true;
     }
     const seconds = Math.min(0.25, (now - lastFrame) / 1000);
+    // a run of slow frames while the close scene is up: it is drawn less far from now on
+    if (dirty && wasDirty && nearOn && document.visibilityState === 'visible') {
+      slow = now - lastFrame > 55 ? slow + 1 : Math.max(0, slow - 2);
+      if (slow > 14 && reach > NEAR.least) {
+        reach = Math.max(NEAR.least, reach * 0.75);
+        slow = 0;
+      }
+    }
+    wasDirty = dirty;
     lastFrame = now;
     if (free) {
       if (keys.size) {
@@ -785,12 +1168,13 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       setCut(floorNear(controls.target.x, controls.target.z) + STOREY, 'own');
       if (onCut) onCut();
     }
+    placeTiles();
     scene.fog.near = height * 1.5 + 300;
     scene.fog.far = height * 3 + 1500;
     camera.near = Math.max(0.15, height / 400);
     camera.far = height * 3 + 2500;
     camera.updateProjectionMatrix();
-    for (const kind of ['built', 'loot', 'props', 'plants']) {
+    for (const kind of ['built', 'props', 'plants']) {
       const group = groups[kind];
       if (!group || !group.visible) continue;
       for (const mesh of group.children) {
@@ -809,6 +1193,8 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     shown[kind] = on;
     if (on && !groups[kind]) await loadKind(kind);
     if (groups[kind]) groups[kind].visible = on;
+    if (on && NEAR.kinds.includes(kind)) for (const tile of [...tiles.values()]) if (tile.state === 'ready' && !tile.had.includes(kind)) dropTile(tile);
+    placeTiles();
     touch();
   }
 
@@ -819,6 +1205,8 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
 
   return {
     ready: all,
+    // the grid of the close scene is read (or found missing)
+    nearReady,
     shown,
     show,
     setSpots,
@@ -888,6 +1276,27 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       distance: camera.position.distanceTo(controls.target),
       target: controls.target.toArray(),
       kinds: Object.fromEntries(Object.entries(groups).map(([kind, g]) => [kind, g.visible ? g.children.length : 0])),
+      // the close scene: squares shown, squares on their way, and what they hold
+      near: (() => {
+        const all = [...tiles.values()];
+        const on = all.filter((t) => t.state === 'ready' && t.group.visible);
+        return {
+          grid: !!grid,
+          // squares where the far scene has stepped aside, counted per kind
+          aside: grid ? [0, 1, 2, 3].map((c) => grid.mask.reduce((n, v, i) => n + (i % 4 === c && v ? 1 : 0), 0)) : [],
+          on: nearOn,
+          reach,
+          shown: on.length,
+          ready: all.filter((t) => t.state === 'ready').length,
+          loading: nearBusy,
+          batches: on.reduce((n, t) => n + t.batches, 0),
+          triangles: on.reduce((n, t) => n + t.triangles, 0),
+          models: models.size,
+          textures: textures.size,
+          materials: materials.size,
+          bytes: nearBytes,
+        };
+      })(),
     }),
     pause(on) {
       if (on === !running) return;
@@ -908,6 +1317,11 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     },
     destroy() {
       running = false;
+      gone = true;
+      for (const tile of [...tiles.values()]) if (tile.state === 'ready') dropTile(tile);
+      for (const map of textures.values()) map.dispose();
+      for (const material of materials.values()) material.dispose();
+      squares.value.dispose();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);

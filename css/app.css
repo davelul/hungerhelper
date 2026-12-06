@@ -7125,6 +7125,41 @@ body[data-mode='3d'] #map {
   pointer-events: none;
 }
 
+/* The models around the eye are being fetched: a quiet line under the map switch. */
+.v3-near {
+  position: absolute;
+  left: 50%;
+  top: 74px;
+  z-index: 2;
+  padding: 5px 13px;
+  transform: translateX(-50%);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: v3-near 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes v3-near {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-near {
+    animation: none;
+  }
+}
+
 .v3-hint {
   position: absolute;
   left: 50%;
