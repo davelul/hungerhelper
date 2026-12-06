@@ -1,7 +1,7 @@
 // Storage for markers, shared category loot tables and media.
 // Two interchangeable backends: LocalStore (this browser only) and SupabaseStore (shared).
 //
-// Marker: { id, mapId, x, y, categoryId, title, spawnChance, keyItem, notes, loot, media, createdAt, updatedAt }
+// Marker: { id, mapId, x, y, categoryId, title, spawnChance, keyItem, enemies, notes, loot, media, createdAt, updatedAt }
 //   x, y        position as a fraction (0..1) of the map image, from the top-left corner
 //   loot        [{ item, chance }]  chance is a percentage or null
 //   media       [{ id, kind: 'image' | 'video' | 'link', src?, blobId?, path? }]
@@ -116,9 +116,14 @@ export class LocalStore extends Emitter {
 
 const BUCKET = 'media';
 
-// Extra fields of a point (so far the key it costs to open) travel as one { kind: 'meta' } entry in
+// Extra fields of a point (the key it costs to open, the enemies of a spawn) travel as one { kind: 'meta' } entry in
 // the media column. That way a new field needs no change to the database.
-const metaOf = (m) => (m.keyItem ? [{ kind: 'meta', keyItem: m.keyItem }] : []);
+const metaOf = (m) => {
+  const meta = {};
+  if (m.keyItem) meta.keyItem = m.keyItem;
+  if (m.enemies && m.enemies.length) meta.enemies = m.enemies;
+  return Object.keys(meta).length ? [{ kind: 'meta', ...meta }] : [];
+};
 const readMeta = (media) => (media || []).find((x) => x && x.kind === 'meta') || {};
 const realMedia = (media) => (media || []).filter((x) => x && x.kind !== 'meta');
 
@@ -147,6 +152,7 @@ const fromRow = (r) => ({
   loot: r.loot || [],
   media: realMedia(r.media),
   keyItem: readMeta(r.media).keyItem || null,
+  enemies: Array.isArray(readMeta(r.media).enemies) ? readMeta(r.media).enemies : [],
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });

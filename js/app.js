@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids } from './dom.js';
+import { $, h, setKids, icon } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -77,19 +77,29 @@ let draftPin = null;
 const pins = new Map();
 
 const drawer = $('#drawer');
-const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '❔', color: '#bbbbbb' };
+const GROUP_COLORS = {
+  Chests: '#d6ab57',
+  Furniture: '#b58d6a',
+  Military: '#8198b5',
+  Medical: '#6db59d',
+  Profession: '#c98552',
+  'Farm and wild': '#93b061',
+  'Corpses and graves': '#a89e8f',
+  'Dungeon and special': '#a086d6',
+  Enemies: '#d4553f',
+  'Unidentified containers': '#8f887a',
+  Gathering: '#6fb07a',
+};
+const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '?', color: '#a59b8c', shape: 'round' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
 const markerName = (m) => m.title || categoryOf(m).name;
 const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name}.webp`, alt: '', decoding: 'async' });
-// A chest type can carry a small badge that tells what is inside, since the game has one chest look for many contents.
-const typeBadge = (cat) => (cat.badge ? h('span', { class: 'type-badge', style: { 'background-image': `url("icons/${cat.badge}.webp")` } }) : null);
 // The round badge of a type: the game's picture when there is one, otherwise the emoji.
 const typeIcon = (cat, size = '') =>
   h(
     'span',
-    { class: `filter-icon${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    { class: `filter-icon ${cat.shape || 'round'}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
     cat.img ? h('span', { class: 'type-pic' }, picture(cat.img)) : cat.icon,
-    typeBadge(cat),
   );
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
 const fromLatLng = (ll) => ({
@@ -168,6 +178,23 @@ function adopt(m) {
   return m;
 }
 
+// An enemy spawn lists the enemy types seen there. Its loot is what those enemies drop.
+const enemyTypes = () => [...state.categories.values()].filter((c) => c.enemy);
+const enemiesOf = (m) => (categoryOf(m).spawnPoint ? (m.enemies || []).map((id) => state.categories.get(state.aliases.get(id) || id)).filter(Boolean) : []);
+const enemyNames = (m) => enemiesOf(m).map((c) => c.name).join(', ');
+
+// Every item a point can give according to the game files: its own type, or the enemies of a spawn.
+function markerGameItems(m) {
+  const cat = categoryOf(m);
+  if (!cat.spawnPoint) return gameItems(cat);
+  const best = new Map();
+  for (const enemy of enemiesOf(m)) {
+    for (const r of gameItems(enemy).rows) if (!best.has(r.item) || best.get(r.item).chance < r.chance) best.set(r.item, r);
+  }
+  const rows = [...best.values()].sort((a, b) => b.chance - a.chance);
+  return { rows, text: rows.map((r) => r.lower).join('\n') };
+}
+
 /* --------------------------------------------------------------- search */
 
 const tokensOf = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -179,8 +206,8 @@ function matchMarker(m, tokens) {
   const cat = categoryOf(m);
   const own = m.loot || [];
   const shared = state.categoryLoot[m.categoryId] || [];
-  const fromGame = gameItems(cat);
-  const meta = [m.title, m.notes, m.keyItem, cat.name].join('\n').toLowerCase();
+  const fromGame = markerGameItems(m);
+  const meta = [m.title, m.notes, m.keyItem, cat.name, enemyNames(m)].join('\n').toLowerCase();
   const rest = tokens.filter((t) => !meta.includes(t));
   if (rest.length) {
     const loot = `${own.map((l) => l.item).join('\n')}\n${shared.map((l) => l.item).join('\n')}`.toLowerCase();
@@ -279,7 +306,7 @@ function showMap(id) {
   overlay = L.imageOverlay(def.image, mapBounds, { className: 'map-image', alt: `${def.name} map` }).addTo(map);
   updateZoomLimits();
   map.setMaxBounds(mapBounds.pad(0.4));
-  map.fitBounds(mapBounds, { animate: false });
+  map.fitBounds(mapBounds, { animate: false, padding: [24, 24] });
   updatePinScale();
 
   renderMapTabs();
@@ -298,7 +325,7 @@ function chanceAt(m, item) {
   for (const l of [...(m.loot || []), ...(state.categoryLoot[m.categoryId] || [])]) {
     if (l.item.toLowerCase() === name) best = Math.max(best ?? 0, l.chance ?? 100);
   }
-  const row = gameItems(categoryOf(m)).rows.find((r) => r.id === item.id);
+  const row = markerGameItems(m).rows.find((r) => r.id === item.id);
   if (row) best = Math.max(best ?? 0, row.chance);
   if (best === null) return 0;
   const spawn = spawnOf(m);
@@ -316,14 +343,16 @@ function pinIcon(m) {
   const cat = categoryOf(m);
   const key = m.keyItem ? itemOf(m.keyItem) : null;
   // A locked door shows the key it needs as its picture.
-  const img = cat.locked && key && key.i ? key.i : cat.img;
+  const enemies = enemiesOf(m);
+  // A spawn of one kind of enemy shows that enemy.
+  const img = cat.locked && key && key.i ? key.i : enemies.length === 1 && enemies[0].img ? enemies[0].img : cat.img;
   const step = routeStep(m.id);
   const el = h(
     'div',
-    { class: `pin${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
-    h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon),
-    typeBadge(cat),
-    m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, '🔑') : null,
+    { class: `pin ${cat.shape || 'round'}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
+    m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
+    enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
     step ? h('span', { class: 'pin-step' }, String(step)) : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
@@ -333,7 +362,8 @@ function pinLabel(m) {
   const parts = [markerName(m)];
   const spawn = spawnOf(m);
   if (spawn !== null) parts.push(formatSpawn(spawn));
-  if (m.keyItem) parts.push(`🔑 ${m.keyItem}`);
+  if (m.keyItem) parts.push(m.keyItem);
+  if (enemiesOf(m).length) parts.splice(1, 0, enemyNames(m));
   return parts.join(' · ');
 }
 
@@ -354,6 +384,7 @@ function syncPins() {
     });
     pin.on('contextmenu', (e) => onPinContextMenu(id, e));
     pin.addTo(map);
+    pin.getElement().setAttribute('aria-label', pinLabel(m));
     pins.set(id, pin);
   }
   markSelected();
@@ -430,7 +461,8 @@ function renderFilters() {
   const head = h(
     'div',
     { class: 'filters-head' },
-    h('h2', null, 'Filters'),
+    h('h2', null, 'Legend'),
+    h('span', { class: 'filters-total' }, String([...counts.values()].reduce((a, b) => a + b, 0))),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, true) }, 'Show all'),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, false) }, 'Hide all'),
   );
@@ -451,7 +483,8 @@ function renderFilters() {
           title: anyShown ? `Hide all ${group.group.toLowerCase()}` : `Show all ${group.group.toLowerCase()}`,
           onclick: () => setAll(ids, !anyShown),
         },
-        group.group,
+        h('span', null, group.group),
+        h('span', { class: 'group-count' }, String(ids.reduce((n, id) => n + (counts.get(id) || 0), 0))),
       ),
       items.map((cat) =>
         h(
@@ -516,8 +549,9 @@ function renderResults() {
         { class: 'result-text' },
         h('span', { class: 'result-title' }, markerName(m)),
         m.title ? h('span', { class: 'result-sub' }, cat.name) : null,
+        enemiesOf(m).length ? h('span', { class: 'result-sub' }, enemyNames(m)) : null,
         m.keyItem && tokens.some((t) => m.keyItem.toLowerCase().includes(t))
-          ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, `🔑 Costs a ${m.keyItem}`))
+          ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem))
           : null,
         hits.length
           ? h(
@@ -890,7 +924,7 @@ function drawerHeader(cat, title, subtitle, onClose) {
     { class: 'drawer-head' },
     typeIcon(cat, 'large'),
     h('div', { class: 'drawer-titles' }, h('h2', null, title), subtitle ? h('p', null, subtitle) : null),
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, '×'),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close')),
   );
 }
 
@@ -908,7 +942,7 @@ function lootTable(title, list, tokens) {
         const hit = tokens.length && tokens.some((t) => l.item.toLowerCase().includes(t));
         return h(
           'li',
-          { class: `${hit ? 'hit ' : ''}typed-loot` },
+          { class: `${hit ? 'hit ' : ''}typed-loot`, style: { '--p': `${Math.min(100, l.chance ?? 0)}%` } },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
@@ -941,10 +975,12 @@ function gameLootSection(cat, tokens) {
     let filter = '';
     const list = h('ul', { class: 'loot game-loot' });
     const more = h('button', { type: 'button', class: 'link-btn' });
+    // The bar behind a row compares it with the likeliest item of the table.
+    const top = Math.max(0.0001, ...t.rows.map((r) => r.chance));
     const line = (r, hit) =>
       h(
         'li',
-        { class: hit ? 'hit' : '' },
+        { class: hit ? 'hit' : '', style: { '--p': `${Math.max(1.5, (r.chance / top) * 100).toFixed(1)}%` } },
         lootIcon(r),
         h('span', { class: 'loot-name' }, itemLink(itemOf(r.id), r.item), r.kind ? h('small', null, r.kind) : null),
         h('span', { class: 'loot-chance', title: r.chance > 0 ? `About 1 in ${Math.max(1, Math.round(100 / r.chance)).toLocaleString('en')}` : '' }, formatChance(r.chance)),
@@ -963,7 +999,6 @@ function gameLootSection(cat, tokens) {
       render();
     });
     render();
-    const verb = cat.enemy ? 'drops' : 'holds';
     return h(
       'section',
       { class: 'block' },
@@ -976,7 +1011,7 @@ function gameLootSection(cat, tokens) {
       h(
         'p',
         { class: 'muted game-note' },
-        `${cat.enemy ? 'Each one' : 'Each opening'} ${verb} ${itemCount(t.min, t.max)} out of ${t.rows.length} possible. The chance is for at least one. From the game files, ${gameDate()}.`,
+        `Chance of at least one per ${cat.enemy ? 'kill' : 'opening'}, which ${cat.enemy ? 'drops' : 'holds'} ${itemCount(t.min, t.max)} of ${t.rows.length} possible. Game files, ${gameDate()}.`,
       ),
       t.always.length
         ? h(
@@ -1021,7 +1056,26 @@ function renderView(m) {
   const media = m.media || [];
   const ownSpawn = m.spawnChance !== null && m.spawnChance !== undefined;
   const spawn = spawnOf(m);
-  const fromGame = gameLoot(cat);
+  const enemies = enemiesOf(m);
+  const fromGame = cat.spawnPoint ? enemies.flatMap((e) => gameLoot(e)) : gameLoot(cat);
+
+  // The short facts at the top: how often it is there, what it costs and how much it holds.
+  const facts = [];
+  if (spawn !== null) {
+    facts.push({ label: cat.spawnPoint ? 'Enemies here' : 'Spawns here', value: formatSpawn(spawn), hint: ownSpawn ? 'noted for this spot' : 'of its spots, game files' });
+  } else if (fromGame.length && !cat.enemy && !cat.spawnPoint) {
+    facts.push({ label: 'Spawns here', value: 'Always', hint: 'no spawn roll in the game files' });
+  }
+  if (m.keyItem) {
+    const key = itemOf(m.keyItem);
+    facts.push({ label: cat.locked ? 'Opens with' : 'Costs', value: h('span', { class: 'fact-key' }, key ? itemIcon(key) : icon('key', 16), itemLink(key, m.keyItem)) });
+  } else if (cat.key) {
+    facts.push({ label: 'When locked', value: h('span', { class: 'fact-key' }, itemOf(cat.key) ? itemIcon(itemOf(cat.key)) : icon('key', 16), itemLink(itemOf(cat.key), cat.key)) });
+  }
+  if (!cat.spawnPoint && fromGame.length === 1) {
+    const [t] = fromGame;
+    facts.push({ label: cat.enemy ? 'Drops' : 'Holds', value: t.min === t.max ? String(t.min) : `${t.min}\u2013${t.max}`, hint: `of ${t.rows.length} possible items` });
+  }
 
   drawer.hidden = false;
   drawer.replaceChildren(
@@ -1029,30 +1083,25 @@ function renderView(m) {
     h(
       'div',
       { class: 'drawer-body' },
-      spawn !== null
+      facts.length ? h('dl', { class: 'facts' }, facts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
+      cat.spawnNote && !ownSpawn ? h('p', { class: 'muted game-note' }, cat.spawnNote) : null,
+      cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
+      cat.spawnPoint
         ? h(
-            'div',
-            { class: 'stat' },
-            h('span', { class: 'stat-value' }, formatSpawn(spawn)),
-            h(
-              'span',
-              { class: 'stat-label' },
-              ownSpawn ? 'chance that this spawns here' : `chance that a ${cat.name} spawns at one of its spots, from the game files. ${cat.spawnNote || ''}`.trim(),
-            ),
+            'section',
+            { class: 'block' },
+            h('h3', null, 'Enemies that can spawn here'),
+            enemies.length
+              ? h('div', { class: 'enemy-list' }, enemies.map((e) => h('span', { class: 'enemy-chip' }, typeIcon(e), e.name)))
+              : h('p', { class: 'muted' }, store.canEdit() ? 'No enemy chosen yet. Edit the point to pick which enemies you met here.' : 'Nobody has noted which enemies spawn here yet.'),
           )
         : null,
-      spawn === null && fromGame.length && !cat.enemy
-        ? h('p', { class: 'muted game-note' }, 'The game files set no spawn roll for this type, so it should always be there.')
-        : null,
-      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, cat.locked ? 'Opens with the ' : 'Costs a ', h('strong', null, itemLink(itemOf(m.keyItem), m.keyItem)), cat.locked ? '.' : ' to open.')) : null,
-      cat.key && !m.keyItem ? h('p', { class: 'muted game-note' }, '🔑 The locked version opens with the ', itemLink(itemOf(cat.key), cat.key), '.') : null,
-      cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? '🔑 No key chosen yet. Edit the point to pick the key it needs.' : '🔑 Nobody has noted which key this needs yet.') : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
-      gameLootSection(cat, tokens),
+      cat.spawnPoint ? enemies.map((e) => gameLootSection(e, tokens)) : gameLootSection(cat, tokens),
       m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
-      !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length
+      !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length && !cat.spawnPoint
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
     ),
@@ -1083,11 +1132,11 @@ function mediaThumb(item, onOpen) {
   } else if (item.kind === 'video') {
     const video = h('video', { muted: true, preload: 'metadata', playsInline: true });
     mediaUrl(item).then((url) => (video.src = `${url}#t=0.1`));
-    btn.append(video, h('span', { class: 'play' }, '▶'));
+    btn.append(video, h('span', { class: 'play' }, icon('play', 22)));
   } else {
     const yt = youTubeId(item.src);
-    if (yt) btn.append(h('img', { alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` }), h('span', { class: 'play' }, '▶'));
-    else btn.append(h('span', { class: 'link-thumb' }, '🔗'));
+    if (yt) btn.append(h('img', { alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` }), h('span', { class: 'play' }, icon('play', 22)));
+    else btn.append(h('span', { class: 'link-thumb' }, icon('link', 22)));
   }
   return btn;
 }
@@ -1121,10 +1170,10 @@ async function openLightbox(media, index) {
     }
     setKids(
       box,
-      h('button', { type: 'button', class: 'icon-btn lb-close', 'aria-label': 'Close', onclick: closeLightbox }, '×'),
-      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-prev', 'aria-label': 'Previous', onclick: () => show(index - 1) }, '‹') : null,
+      h('button', { type: 'button', class: 'icon-btn lb-close', 'aria-label': 'Close', onclick: closeLightbox }, icon('close', 22)),
+      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-prev', 'aria-label': 'Previous', onclick: () => show(index - 1) }, icon('prev', 26)) : null,
       h('div', { class: 'lb-stage', onclick: (e) => e.target === e.currentTarget && closeLightbox() }, content),
-      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-next', 'aria-label': 'Next', onclick: () => show(index + 1) }, '›') : null,
+      media.length > 1 ? h('button', { type: 'button', class: 'icon-btn lb-next', 'aria-label': 'Next', onclick: () => show(index + 1) }, icon('next', 26)) : null,
       media.length > 1 ? h('p', { class: 'lb-count' }, `${index + 1} / ${media.length}`) : null,
     );
   };
@@ -1216,7 +1265,7 @@ function startNew(categoryId, pos) {
   state.selectedId = null;
   markSelected();
   beginEdit(
-    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, keyItem: null, notes: '', loot: [], media: [] },
+    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, keyItem: null, enemies: [], notes: '', loot: [], media: [] },
     true,
   );
 }
@@ -1350,7 +1399,7 @@ function lootEditor(list, onChange) {
                 render();
               },
             },
-            '×',
+            icon('close', 16),
           ),
         ),
       ),
@@ -1468,9 +1517,47 @@ function renderEdit() {
     );
   };
 
+  // The enemies of a spawn point, any number of them.
+  const spawnLabel = h('span', null);
+  const keyField = h('div', { class: 'field' }, keyLabel, keyInput, keyPicker);
+  const enemyPicker = h('div', { class: 'key-picker' });
+  const enemyField = h('div', { class: 'field' }, h('span', null, 'Enemies that can spawn here'), enemyPicker);
+  const renderEnemies = () => {
+    const cat = categoryOf(m);
+    enemyField.hidden = !cat.spawnPoint;
+    keyField.hidden = Boolean(cat.spawnPoint);
+    spawnLabel.textContent = cat.spawnPoint ? 'Chance that enemies spawn here (%)' : 'Spawn chance at this spot (%)';
+    if (!cat.spawnPoint) return;
+    const chosen = new Set(m.enemies || []);
+    setKids(
+      enemyPicker,
+      enemyTypes().map((e) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: `key-chip${chosen.has(e.id) ? ' active' : ''}`,
+            'aria-pressed': String(chosen.has(e.id)),
+            onclick: () => {
+              chosen.has(e.id) ? chosen.delete(e.id) : chosen.add(e.id);
+              m.enemies = enemyTypes().map((x) => x.id).filter((id) => chosen.has(id));
+              touch();
+              draftPin.setIcon(pinIcon(m));
+              draftPin.getElement().classList.add('selected', 'editing');
+              renderEnemies();
+            },
+          },
+          typeIcon(e),
+          e.name,
+        ),
+      ),
+    );
+  };
+
   const renderShared = () => {
     const cat = categoryOf(m);
     renderKeys();
+    renderEnemies();
     const known = cat.spawn !== null && cat.spawn !== undefined;
     spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatSpawn(cat.spawn)}` : 'Leave empty if unknown';
     if (gameLoot(cat).length) {
@@ -1510,7 +1597,7 @@ function renderEdit() {
                 edit.renderMedia();
               },
             },
-            '×',
+            icon('close', 16),
           ),
         ),
       ),
@@ -1582,7 +1669,7 @@ function renderEdit() {
             },
           },
           state.groups.map((g) =>
-            h('optgroup', { label: g.group }, g.items.map((c) => h('option', { value: c.id, selected: c.id === m.categoryId }, `${c.icon} ${c.name}`))),
+            h('optgroup', { label: g.group }, g.items.map((c) => h('option', { value: c.id, selected: c.id === m.categoryId }, c.name))),
           ),
         ),
       ),
@@ -1601,13 +1688,9 @@ function renderEdit() {
           },
         }),
       ),
-      h(
-        'label',
-        { class: 'field' },
-        'Spawn chance at this spot (%)',
-        spawnInput,
-      ),
-      h('div', { class: 'field' }, keyLabel, keyInput, keyPicker),
+      enemyField,
+      h('label', { class: 'field' }, spawnLabel, spawnInput),
+      keyField,
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
           'div',
@@ -1787,6 +1870,7 @@ async function importData(file) {
         title: String(raw.title || '').slice(0, 120),
         spawnChance: typeof raw.spawnChance === 'number' ? clamp(raw.spawnChance, 0, 100) : null,
         keyItem: typeof raw.keyItem === 'string' && raw.keyItem.trim() ? raw.keyItem.trim().slice(0, 80) : null,
+        enemies: Array.isArray(raw.enemies) ? raw.enemies.filter((x) => typeof x === 'string').slice(0, 30) : [],
         notes: String(raw.notes || ''),
         loot: cleanLoot(Array.isArray(raw.loot) ? raw.loot : []),
         media,
@@ -2006,6 +2090,7 @@ function initGlobalEvents() {
   });
 
   $('#sidebar-toggle').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
+  $('#scrim').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('beforeunload', (e) => {
     if (state.edit && state.edit.dirty) e.preventDefault();
@@ -2033,6 +2118,9 @@ async function boot() {
   state.groups = groups;
   for (const group of groups) {
     for (const cat of group.items) {
+      // One colour for each group and a shape for each kind: round holds loot, a diamond is an enemy, a square is a place.
+      if (GROUP_COLORS[group.group]) cat.color = GROUP_COLORS[group.group];
+      cat.shape = cat.enemy || cat.spawnPoint || group.group === 'Enemies' ? 'diamond' : group.group === 'World' ? 'square' : 'round';
       state.categories.set(cat.id, cat);
       for (const old of cat.aliases || []) state.aliases.set(old, cat.id);
     }

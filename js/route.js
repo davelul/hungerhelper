@@ -1,7 +1,7 @@
 /* global L */
 // Route planner: picks the spots on the current map that can hold the items you need
 // and orders them into a short walk.
-import { $, h, setKids } from './dom.js';
+import { $, h, setKids, icon } from './dom.js';
 import { itemOf, itemIcon, itemLink, searchItems } from './items.js';
 
 const saved = JSON.parse(localStorage.getItem('hh.route') || '{}');
@@ -197,8 +197,8 @@ function draw() {
   if (!active()) return;
   const line = [...(route.start ? [at(route.start)] : []), ...route.plan.stops.map((s) => at(s.m)), ...(route.plan.end ? [at(route.plan.end.m)] : [])];
   if (line.length > 1) {
-    L.polyline(line, { color: '#17130e', weight: 7, opacity: 0.55, interactive: false }).addTo(layer);
-    L.polyline(line, { color: '#f0c45a', weight: 3, opacity: 0.95, dashArray: '2 9', lineCap: 'round', interactive: false }).addTo(layer);
+    L.polyline(line, { color: '#0e0d0b', weight: 6, opacity: 0.6, interactive: false }).addTo(layer);
+    L.polyline(line, { color: '#e9c67a', weight: 2.5, opacity: 1, dashArray: '1 8', lineCap: 'round', interactive: false }).addTo(layer);
   }
 }
 
@@ -290,7 +290,7 @@ function itemLine(entry) {
           refreshRoute();
         },
       },
-      '×',
+      icon('close', 14),
     ),
   );
 }
@@ -427,7 +427,7 @@ function render() {
               ),
             ),
             plan.end
-              ? h('li', null, h('button', { type: 'button', class: 'result', onclick: () => ctx.select(plan.end.id) }, h('span', { class: 'route-n exit' }, '⚑'), ctx.typeIcon(ctx.categoryOf(plan.end.m)), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, ctx.markerName(plan.end.m)))))
+              ? h('li', null, h('button', { type: 'button', class: 'result', onclick: () => ctx.select(plan.end.id) }, h('span', { class: 'route-n exit' }, icon('flag', 12)), ctx.typeIcon(ctx.categoryOf(plan.end.m)), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, ctx.markerName(plan.end.m)))))
               : null,
           ),
           h('p', { class: 'muted route-note' }, 'The chance is the spawn chance of the spot times the loot chance. The line is straight between spots, so walls and rivers are not counted.'),

@@ -23,3 +23,45 @@ export function h(tag, props, ...kids) {
 export function setKids(el, ...kids) {
   el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
 }
+
+// Line icons drawn in a 24 px box. An entry is a path, or "c:cx,cy,r" for a circle.
+const ICONS = {
+  close: ['M6 6l12 12M18 6L6 18'],
+  menu: ['M4 7h16M4 12h16M4 17h16'],
+  plus: ['M12 5v14M5 12h14'],
+  minus: ['M5 12h14'],
+  fit: ['M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'],
+  search: ['c:11,11,6.5', 'M16 16l4.5 4.5'],
+  back: ['M19 12H5M11 6l-6 6 6 6'],
+  next: ['M9 6l6 6-6 6'],
+  prev: ['M15 6l-6 6 6 6'],
+  key: ['c:8,15.5,3.5', 'M10.5 13L19 4.5M15.5 8l2.5 2.5M18 5.5l1.5 1.5'],
+  route: ['c:6,18.5,2', 'c:18,5.5,2', 'M8 18.5h7.5a3.25 3.25 0 000-6.5h-7a3.25 3.25 0 010-6.5H16'],
+  play: ['M8 5.5l11 6.5-11 6.5z'],
+  link: ['M10 14a4 4 0 005.7 0l3-3A4 4 0 0013 5.3l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1'],
+  flag: ['M6 21V4M6 4h11l-2.5 4 2.5 4H6'],
+  pin: ['M12 21s6.5-5.600 6.5-11A6.5 6.5 0 005.5 10c0 5.400 6.5 11 6.5 11z', 'c:12,10,2.2'],
+  skull: ['M5 11a7 7 0 0114 0c0 2.200-1 3.600-2.5 4.5V18h-9v-2.5C6 14.600 5 13.200 5 11z', 'M10 18v2.5M14 18v2.5', 'c:9.3,11.5,1.2', 'c:14.7,11.5,1.2'],
+  check: ['M5 12.5l4.5 4.5L19 7.5'],
+};
+
+export function icon(name, size = 18) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: `ico ico-${name}` })) svg.setAttribute(k, v);
+  for (const part of ICONS[name] || []) {
+    if (part.startsWith('c:')) {
+      const [cx, cy, r] = part.slice(2).split(',');
+      const c = document.createElementNS(ns, 'circle');
+      c.setAttribute('cx', cx);
+      c.setAttribute('cy', cy);
+      c.setAttribute('r', r);
+      svg.append(c);
+    } else {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', part);
+      svg.append(path);
+    }
+  }
+  return svg;
+}

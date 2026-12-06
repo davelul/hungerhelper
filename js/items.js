@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids } from './dom.js';
+import { h, setKids, icon } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -216,7 +216,7 @@ const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
 // ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
-  const back = h('button', { type: 'button', class: 'btn', onclick: ctx.onBack }, '← Back to the map');
+  const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), 'Back to the map');
   if (!item) {
     setKids(root, h('div', { class: 'page-inner' }, h('header', { class: 'page-bar' }, back, searchBox()), h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
@@ -226,8 +226,9 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
+  const topDrop = Math.max(0.0001, ...drops.map((d) => d.chance));
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', { style: { '--p': `${Math.max(1.5, (chance / topDrop) * 100).toFixed(1)}%` } }, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -294,13 +295,12 @@ export function renderItemPage(root, id, ctx) {
         h(
           'div',
           null,
-          h('h1', { class: `rarity-text r${item.r}` }, item.n),
-          h('p', { class: 'page-kind' }, kindLine(item), item.v ? ` · Base value ${item.v.toLocaleString('en')}` : ''),
+          h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null, item.v ? h('span', null, `Base value ${item.v.toLocaleString('en')}`) : null),
+          h('h1', null, item.n),
           item.d ? h('p', { class: 'page-desc' }, item.d) : null,
         ),
       ),
-      find,
-      used,
+      h('div', { class: `page-cols${find && used ? '' : ' single'}` }, find, used),
       !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,
       !find && used ? h('p', { class: 'muted' }, 'The game files list no container, enemy or recipe that gives this item.') : null,
       find && !used ? h('p', { class: 'muted' }, 'The game files list no recipe, quest or lock that uses this item.') : null,
