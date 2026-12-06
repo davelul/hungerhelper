@@ -5223,9 +5223,18 @@ small .quest-link:hover {
   border-top: 1px solid var(--line);
 }
 
-/* the side column is the same on every page; outside the map the stage behind a page rests */
+/* outside the map the stage behind a page rests, and the menu holds only the sections: the maps, the search of the
+   map and the legend belong to the map */
 body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-bar, #drawer, #drawer-resize, #map-switch) {
   visibility: hidden;
+}
+
+body:not([data-view='map']) #map-tools {
+  display: none;
+}
+
+body:not([data-view='map']) #status {
+  margin-top: auto;
 }
 
 /* --------------------------------------------------- one type on the map */
@@ -6320,4 +6329,446 @@ body.resizing #drawer {
     position: fixed;
   }
 
+}
+
+/* ------------------------------------------------- spots from the game files */
+
+/* The canvas of dots lies over the sheet and under the pins. */
+.spot-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+#map.over-spot,
+#map.over-spot .leaflet-interactive {
+  cursor: pointer;
+}
+
+.spot-tip {
+  pointer-events: none;
+}
+
+/* The switch for what lies inside a dungeon stands above the families of the legend. */
+.under-switch {
+  margin: 0 0 12px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  border: 1px solid var(--line);
+}
+
+.under-key {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+}
+
+.under-switch.off .under-key {
+  color: var(--faint);
+}
+
+.kind-result {
+  width: 100%;
+  text-align: left;
+}
+
+/* ------------------------------------------------- the details panel, tidied */
+
+/* Facts are a strip of short cells: a label, a figure and at most two words under it. */
+#drawer .facts {
+  gap: 0;
+  padding-bottom: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+#drawer .fact {
+  padding: 12px 12px 12px 0;
+  min-width: 0;
+}
+
+#drawer .fact + .fact {
+  padding-left: 14px;
+}
+
+#drawer .fact dt {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#drawer .fact dd {
+  margin-top: 6px;
+  font: 400 23px/1.05 var(--body);
+  letter-spacing: -0.01em;
+}
+
+#drawer .fact small {
+  margin-top: 3px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#drawer .fact.is-key {
+  flex: none;
+}
+
+#drawer .fact.is-key dd {
+  font: 500 14px/1.25 var(--body);
+  letter-spacing: 0;
+}
+
+#drawer .fact-key {
+  min-height: 26px;
+}
+
+#drawer .drawer-body {
+  gap: 20px;
+}
+
+/* A loot list in the panel: one item on a line, the chance at the right. */
+.loot-block .loot-head {
+  align-items: baseline;
+  padding-bottom: 8px;
+}
+
+.loot-head small {
+  margin-left: 8px;
+  color: var(--faint);
+  font: 400 12.5px/1 var(--body);
+  letter-spacing: 0.02em;
+}
+
+.loot-head > span + span {
+  color: var(--faint);
+}
+
+.loot.brief li {
+  min-height: 38px;
+  padding: 4px 2px;
+}
+
+.loot.brief .item-icon {
+  flex: none;
+}
+
+.loot.brief .filter-icon {
+  flex: none;
+}
+
+.loot-always {
+  flex: none;
+  color: var(--accent);
+  font: 500 11.5px/1 var(--body);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.loot-block .loot-filter {
+  margin: 10px 0 2px;
+}
+
+.loot-block .loot-filter[hidden] {
+  display: none;
+}
+
+.loot-block .tiers .tier:first-child {
+  padding-top: 10px;
+}
+
+.seal.empty {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.none-row .loot-name {
+  color: var(--muted);
+}
+
+/* What ends the panel: the way to the full page, and where the facts come from. */
+.drawer-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.foot-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  color: var(--accent);
+  font: 500 13.5px/1.3 var(--body);
+  text-decoration: none;
+}
+
+.foot-link:hover,
+.foot-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.foot-note {
+  margin: 0;
+  color: var(--faint);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* ------------------------------------------------- items */
+
+.items-tools {
+  padding-bottom: 30px;
+}
+
+.page-block > :is(.cat-cards, .item-rows, .items-more) {
+  grid-column: 1 / -1;
+}
+
+.page-block > .items-more {
+  justify-self: start;
+}
+
+.items-tools .page-search.quest-find {
+  flex: 1 1 320px;
+  max-width: 520px;
+}
+
+.items-back {
+  flex: none;
+}
+
+.kind-back {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(27, 24, 20, 0.35);
+  text-underline-offset: 3px;
+}
+
+.kind-back:hover {
+  text-decoration-color: currentColor;
+}
+
+.items-family {
+  margin-bottom: 44px;
+}
+
+.cat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.cat-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px 13px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.cat-card:hover,
+.cat-card:focus-visible {
+  background: var(--hover);
+  border-color: var(--accent-line);
+}
+
+.cat-card .item-icon {
+  width: 40px;
+  height: 40px;
+}
+
+.cat-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cat-card-text strong {
+  font: 400 21px/1.1 var(--serif);
+  letter-spacing: 0.005em;
+}
+
+.cat-card-text small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cat-card-n {
+  color: var(--faint);
+  font: 500 13px/1 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+
+.item-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 0 34px;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.12s;
+}
+
+.item-row:hover,
+.item-row:focus-visible {
+  background: var(--hover);
+}
+
+.item-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.item-row-text strong {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.item-row-text small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.item-row-worth {
+  flex: none;
+  color: var(--faint);
+  font: 500 12.5px/1 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+
+.items-more {
+  margin-top: 16px;
+}
+
+/* ------------------------------------------------- the backdrop */
+
+/* One engraved sheet lies behind the whole site: herbs, vials and bees, a shade above the ground. It is painted once on
+   the shell, which never scrolls, and the menu, the pages and the stage of the map let it through. */
+:root {
+  --art: url('../brand/backdrop.webp');
+}
+
+#app {
+  background: var(--bg) var(--art) center / cover no-repeat;
+}
+
+/* the menu is a step quieter than the page beside it */
+#sidebar {
+  background: rgba(13, 12, 10, 0.5);
+}
+
+.page {
+  background: none;
+}
+
+/* a bar that content scrolls under keeps its own ground */
+.page-bar {
+  background: rgba(16, 15, 13, 0.92);
+  backdrop-filter: blur(10px);
+}
+
+/* around the sheet of the map the backdrop shows, darker toward the edges so the sheet stays the bright thing */
+#map {
+  background: radial-gradient(110% 85% at 50% 40%, rgba(11, 10, 9, 0.1) 0%, rgba(11, 10, 9, 0.5) 60%, rgba(11, 10, 9, 0.82) 100%);
+}
+
+/* the panel lies over the map, so it carries its own piece of the sheet */
+#drawer {
+  background:
+    linear-gradient(rgba(16, 15, 13, 0.45), rgba(16, 15, 13, 0.45)),
+    var(--bg) var(--art) center / cover no-repeat;
+}
+
+@media (max-width: 760px) {
+  /* on a phone a fact is a label and its figure on one line, two to a row; the label is never cut */
+  #drawer .facts {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #drawer .facts .fact {
+    padding: 11px 10px 11px 0;
+  }
+
+  #drawer .facts .fact:nth-child(even) {
+    padding-left: 12px;
+  }
+
+  #drawer .facts .fact:nth-child(odd) {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  #drawer .facts .fact:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+
+  #drawer .facts .fact:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  #drawer .facts .fact dt {
+    flex: none;
+    overflow: visible;
+  }
+
+  #drawer .facts .fact dd {
+    margin: 0;
+    font-size: 21px;
+  }
+
+  #drawer .facts .fact.is-key {
+    align-items: center;
+  }
+
+  #drawer .facts .fact.is-key dd {
+    font-size: 14px;
+  }
+
+  /* on a phone the menu slides over the page */
+  #sidebar {
+    background:
+      linear-gradient(rgba(13, 12, 10, 0.5), rgba(13, 12, 10, 0.5)),
+      var(--bg) var(--art) center / cover no-repeat;
+  }
+}
+
+@media (prefers-contrast: more) {
+  #app,
+  #drawer,
+  #sidebar {
+    background-image: none;
+  }
 }

@@ -19,7 +19,7 @@
   <script>
     // Which section the address asks for, known before the first paint so the map does not flash by.
     document.body.dataset.view = (function (p) {
-      return !p || p === 'home' ? 'home' : p === 'quests' || p === 'quest' ? 'quests' : p === 'schemas' ? 'schemas' : p === 'item' || p === 'vendor' || p === 'type' ? 'item' : 'map';
+      return !p || p === 'home' ? 'home' : p === 'quests' || p === 'quest' ? 'quests' : p === 'schemas' ? 'schemas' : p === 'items' ? 'items' : p === 'item' || p === 'vendor' || p === 'type' ? 'item' : 'map';
     })(location.hash.split('/')[1]);
     // The widths the side panels were dragged to, also known before the first paint.
     try {
@@ -43,6 +43,7 @@
         <a id="nav-map" href="#/"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.500L4 7.500v11l5-2 6 2 5-2v-11l-5 2z"/><path d="M9 5.500v11M15 7.500v11"/></svg><span>Map</span></a>
         <button id="route-toggle" class="nav-sub" type="button" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="5.5" r="2"/><path d="M8 18.5h7.5a3.25 3.25 0 000-6.5h-7a3.25 3.25 0 010-6.5H16"/></svg><span>Route planner</span></button>
         <a id="quests-link" href="#/quests"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10a1.500 1.500 0 011.500 1.500v13a1.500 1.500 0 01-1.500 1.500H7a1.500 1.500 0 01-1.500-1.500v-13A1.500 1.500 0 017 4z"/><path d="M9 9h6M9 12.500h6M9 16h3.500"/></svg><span>Quests</span><small id="quests-sub"></small></a>
+        <a id="nav-items" href="#/items"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 8.500L12 4.500l7.500 4v7L12 19.500l-7.500-4z"/><path d="M4.500 8.500L12 12.500l7.500-4M12 12.500v7"/></svg><span>Items</span></a>
         <a id="nav-schemas" href="#/schemas"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.500 3.500h8.500l3 3v14H6.500z"/><path d="M15 3.500v3h3"/><path d="M12 10l2.400 3.250-2.400 3.250-2.400-3.250z"/></svg><span>Schemas</span></a>
       </nav>
 
@@ -94,6 +95,7 @@
       <section id="home-page" class="page" aria-label="Home" hidden></section>
       <section id="item-page" class="page" aria-label="Item details" hidden></section>
       <section id="quest-page" class="page" aria-label="Quests" hidden></section>
+      <section id="items-page" class="page" aria-label="Items" hidden></section>
       <section id="schemas-page" class="page" aria-label="Schemas" hidden></section>
     </main>
   </div>

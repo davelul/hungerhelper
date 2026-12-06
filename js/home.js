@@ -107,6 +107,7 @@ export function renderHomePage(root, ctx) {
     const sections = [
       { href: '#/schemas', mark: sectionMark('schema'), title: 'Schemas', sub: 'Section · every cosmetic Schema and where to hunt for it', words: 'schemas cosmetics skins appearance' },
       { href: '#/quests', mark: sectionMark('ledger'), title: 'Quests', sub: 'Section · what every quest asks for', words: 'quests' },
+      { href: '#/items', mark: sectionMark('box'), title: 'Items', sub: 'Section · every item by category', words: 'items categories gear' },
     ]
       .filter((s) => words.every((w) => s.words.split(' ').some((x) => x.startsWith(w))))
       .map((s) => hit(s));
@@ -184,6 +185,13 @@ export function renderHomePage(root, ctx) {
           icon('ledger', 20),
           h('span', { class: 'home-card-text' }, h('strong', null, 'Quests'), h('span', null, 'What every quest asks for, what you still lack, and how the quests follow each other.')),
           h('span', { class: 'home-card-fig' }, h('b', null, left ? left.toLocaleString('en') : String(allQuests().length)), h('small', null, left ? (left === 1 ? 'item to find' : 'items to find') : `quests, ${story} of them story`)),
+        ),
+        h(
+          'a',
+          { class: 'home-card', href: '#/items' },
+          icon('box', 20),
+          h('span', { class: 'home-card-text' }, h('strong', null, 'Items'), h('span', null, 'Every item by category: weapons, materials, medicine, keys and the rest, with a search.')),
+          h('span', { class: 'home-card-fig' }, h('b', null, catalogue.items.length.toLocaleString('en')), h('small', null, 'items in the game')),
         ),
         h(
           'a',

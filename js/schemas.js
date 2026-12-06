@@ -16,7 +16,7 @@ const parts = (item) => {
 
 // Where each Schema comes from, the surest way first.
 const GROUPS = [
-  ['spot', 'Loose loot spots', 'Each of these lies in the open at spots of its own. The figure is the chance that the Schema is what lies there when the spot has loot; where the spots are is not in the files that were read, so mark them on the map as you find them.'],
+  ['spot', 'Loose loot spots', 'Each of these lies in the open at a spot of its own, read from the level files of the game. The figure is the chance that the Schema is what lies there when the spot has loot. Click the place to see the spot on the map.'],
   ['shop', 'Sold by a vendor', 'The figure is the Schema’s share of the vendor’s stock list: the higher it is, the more often it is on the shelf.'],
   ['quest', 'Quest rewards', 'Handed over when the quest is done.'],
   ['world', 'Anywhere, very rarely', 'These have no spot of their own. Almost every container and enemy can give one, at a chance so small that hunting a single one is not realistic: the best source is shown.'],
@@ -34,14 +34,26 @@ export function renderSchemasPage(root, ctx) {
       const vendor = [...u.vendors].sort((a, b) => (b.share || 0) - (a.share || 0))[0] || null;
       const quest = u.questReward[0] || null;
       const kind = spot ? 'spot' : vendor ? 'shop' : quest ? 'quest' : drops.length ? 'world' : 'none';
-      return { item, ...parts(item), kind, spot, vendor, quest, best: drops[0] || null, text: `${item.n} ${catalogue.rarities[item.r] || ''}`.toLowerCase() };
+      return { item, ...parts(item), kind, spot, vendor, quest, best: drops[0] || null, text: `${item.n} ${catalogue.rarities[item.r] || ''} ${spot && ctx.spotsOf ? ctx.spotsOf(spot.cat).map((s) => `${s.map} ${s.place}`).join(' ') : ''}`.toLowerCase() };
     });
   const body = h('div', { class: 'schema-body' });
   const chips = h('div', { class: 'scope', role: 'group', 'aria-label': 'Rarity' });
 
   // What stands at the right of a row: the source and how good it is.
   const source = (r) => {
-    if (r.kind === 'spot') return [h('span', { class: 'schema-src' }, h('a', { class: 'quest-link', href: `#/type/${encodeURIComponent(r.spot.cat.id)}` }, 'Its own spot')), chance(ctx.formatChance(r.spot.chance), r.spot.chance)];
+    if (r.kind === 'spot') {
+      const at = ctx.spotsOf ? ctx.spotsOf(r.spot.cat) : [];
+      const first = at[0];
+      return [
+        h(
+          'span',
+          { class: 'schema-src' },
+          first ? h('a', { class: 'quest-link', href: first.href, title: 'Show the spot on the map' }, first.map) : h('a', { class: 'quest-link', href: `#/type/${encodeURIComponent(r.spot.cat.id)}` }, 'Its own spot'),
+          first ? h('small', null, at.length > 1 ? `${first.place} and ${at.length - 1} more` : first.place) : h('small', null, 'not on a map'),
+        ),
+        chance(ctx.formatChance(r.spot.chance), r.spot.chance),
+      ];
+    }
     if (r.kind === 'shop') return [h('span', { class: 'schema-src' }, h('a', { class: 'quest-link', href: vendorHref(r.vendor.v) }, r.vendor.v.n), r.vendor.v.at ? h('small', null, r.vendor.v.at) : null), r.vendor.share === null ? null : chance(ctx.formatChance(r.vendor.share), r.vendor.share)];
     if (r.kind === 'quest') return [h('span', { class: 'schema-src' }, h('a', { class: 'quest-link', href: `#/quest/${encodeURIComponent(r.quest.q.id)}` }, r.quest.q.n), h('small', null, r.quest.q.npc))];
     if (r.kind === 'world') return [h('span', { class: 'schema-src' }, h('a', { class: 'quest-link', href: `#/type/${encodeURIComponent(r.best.cat.id)}` }, r.best.cat.name)), chance(ctx.formatChance(r.best.chance), r.best.chance)];
