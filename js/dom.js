@@ -43,6 +43,7 @@ const ICONS = {
   pin: ['M12 21s6.5-5.600 6.5-11A6.5 6.5 0 005.5 10c0 5.400 6.5 11 6.5 11z', 'c:12,10,2.2'],
   skull: ['M5 11a7 7 0 0114 0c0 2.200-1 3.600-2.5 4.5V18h-9v-2.5C6 14.600 5 13.200 5 11z', 'M10 18v2.5M14 18v2.5', 'c:9.3,11.5,1.2', 'c:14.7,11.5,1.2'],
   check: ['M5 12.5l4.5 4.5L19 7.5'],
+  down: ['M6 9l6 6 6-6'],
 };
 
 export function icon(name, size = 18) {
@@ -64,4 +65,14 @@ export function icon(name, size = 18) {
     }
   }
   return svg;
+}
+
+// A small bar for a chance in percent. The same square-root scale everywhere, so bars can be compared:
+// 100% fills it, 25% fills half, 1% a tenth.
+export function meter(chance) {
+  const el = document.createElement('span');
+  el.className = 'meter';
+  el.style.setProperty('--p', `${Math.max(2, Math.sqrt(Math.max(0, Math.min(100, chance)) / 100) * 100).toFixed(1)}%`);
+  el.title = 'Bar scale: full is 100%, half is 25%, a tenth is 1%';
+  return el;
 }

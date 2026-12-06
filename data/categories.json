@@ -1,31 +1,31 @@
 [
   { "group": "Unidentified containers", "items": [
-    { "id": "chest", "name": "Unknown chest", "icon": "?", "color": "#8f887a", "img": "preciousbox" },
-    { "id": "cabinet", "name": "Unknown cabinet", "icon": "?", "color": "#8f887a", "img": "cabinethandle" },
-    { "id": "crate", "name": "Crate", "icon": "?", "color": "#8f887a", "img": "icon_storage_general_64" },
-    { "id": "barrel", "name": "Barrel", "icon": "?", "color": "#8f887a", "img": "tavernwine" },
-    { "id": "sack", "name": "Sack", "icon": "?", "color": "#8f887a", "img": "rye" },
-    { "id": "locked-container", "name": "Locked container", "icon": "?", "color": "#8f887a", "img": "key_bronze", "locked": true }
+    { "id": "chest", "name": "Unknown chest", "icon": "?", "color": "#d9ae5c", "img": "preciousbox" },
+    { "id": "cabinet", "name": "Unknown cabinet", "icon": "?", "color": "#d9ae5c", "img": "cabinethandle" },
+    { "id": "crate", "name": "Crate", "icon": "?", "color": "#d9ae5c", "img": "icon_storage_general_64" },
+    { "id": "barrel", "name": "Barrel", "icon": "?", "color": "#d9ae5c", "img": "tavernwine" },
+    { "id": "sack", "name": "Sack", "icon": "?", "color": "#d9ae5c", "img": "rye" },
+    { "id": "locked-container", "name": "Locked container", "icon": "?", "color": "#d9ae5c", "img": "key_bronze", "locked": true }
   ]},
   { "group": "Gathering", "items": [
-    { "id": "herb", "name": "Herb", "icon": "?", "color": "#6fb07a", "img": "lavender" },
-    { "id": "mushroom", "name": "Mushroom", "icon": "?", "color": "#6fb07a", "img": "medicinalfungi" },
-    { "id": "ore", "name": "Ore", "icon": "?", "color": "#6fb07a", "img": "ironore" },
-    { "id": "wood", "name": "Wood", "icon": "?", "color": "#6fb07a", "img": "solidbranch" },
-    { "id": "food", "name": "Food", "icon": "?", "color": "#6fb07a", "img": "apple" }
+    { "id": "herb", "name": "Herb", "icon": "?", "color": "#d9ae5c", "img": "lavender" },
+    { "id": "mushroom", "name": "Mushroom", "icon": "?", "color": "#d9ae5c", "img": "medicinalfungi" },
+    { "id": "ore", "name": "Ore", "icon": "?", "color": "#d9ae5c", "img": "ironore" },
+    { "id": "wood", "name": "Wood", "icon": "?", "color": "#d9ae5c", "img": "solidbranch" },
+    { "id": "food", "name": "Food", "icon": "?", "color": "#d9ae5c", "img": "apple" }
   ]},
   { "group": "Enemies", "items": [
-    { "id": "enemy-spawn", "name": "Enemy spawn", "icon": "?", "color": "#d4553f", "img": "icon_enemy", "spawnPoint": true },
-    { "id": "enemy", "name": "Unknown enemy", "icon": "?", "color": "#d4553f", "img": "icon_enemy" },
-    { "id": "elite", "name": "Elite", "icon": "?", "color": "#d4553f", "img": "trophy_dregheadelite" },
-    { "id": "boss", "name": "Boss", "icon": "?", "color": "#d4553f", "img": "trophy_bruteelite" }
+    { "id": "enemy-spawn", "name": "Enemy spawn", "icon": "?", "color": "#cf4f3b", "img": "icon_enemy", "spawnPoint": true },
+    { "id": "enemy", "name": "Unknown enemy", "icon": "?", "color": "#cf4f3b", "img": "icon_enemy" },
+    { "id": "elite", "name": "Elite", "icon": "?", "color": "#cf4f3b", "img": "trophy_dregheadelite" },
+    { "id": "boss", "name": "Boss", "icon": "?", "color": "#cf4f3b", "img": "trophy_bruteelite" }
   ]},
   { "group": "World", "items": [
-    { "id": "extraction", "name": "Extraction", "icon": "?", "color": "#5ec4b6", "img": "icon_extract_64_map" },
-    { "id": "dungeon", "name": "Dungeon entrance", "icon": "?", "color": "#a086d6", "img": "icon_vault", "locked": true },
-    { "id": "locked-door", "name": "Locked door", "icon": "?", "color": "#d6ab57", "img": "key_unique_silver", "locked": true },
-    { "id": "quest", "name": "Quest", "icon": "?", "color": "#7fa8d8", "img": "label_quest" },
-    { "id": "trap", "name": "Trap", "icon": "?", "color": "#e09a3e", "img": "icon_trap" },
+    { "id": "extraction", "name": "Extraction", "icon": "?", "color": "#63c2b1", "img": "icon_extract_64_map" },
+    { "id": "dungeon", "name": "Dungeon entrance", "icon": "?", "color": "#e6dfcf", "img": "icon_vault", "locked": true },
+    { "id": "locked-door", "name": "Locked door", "icon": "?", "color": "#e6dfcf", "img": "key_unique_silver", "locked": true },
+    { "id": "quest", "name": "Quest", "icon": "?", "color": "#e6dfcf", "img": "map_epic" },
+    { "id": "trap", "name": "Trap", "icon": "?", "color": "#e6dfcf", "img": "icon_trap" },
     { "id": "poi", "name": "Point of interest", "icon": "?", "color": "#e6dfcf", "img": "icon_pinggeneric" }
   ]}
 ]

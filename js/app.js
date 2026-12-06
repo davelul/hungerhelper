@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids, icon } from './dom.js';
+import { $, h, setKids, icon, meter } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -77,22 +77,30 @@ let draftPin = null;
 const pins = new Map();
 
 const drawer = $('#drawer');
+// Four colour families: ochre is anything you loot, oxblood is an enemy, the rest is set per type in categories.json.
+const OCHRE = '#d9ae5c';
 const GROUP_COLORS = {
-  Chests: '#d6ab57',
-  Furniture: '#b58d6a',
-  Military: '#8198b5',
-  Medical: '#6db59d',
-  Profession: '#c98552',
-  'Farm and wild': '#93b061',
-  'Corpses and graves': '#a89e8f',
-  'Dungeon and special': '#a086d6',
-  Enemies: '#d4553f',
-  'Unidentified containers': '#8f887a',
-  Gathering: '#6fb07a',
+  Chests: OCHRE,
+  Furniture: OCHRE,
+  Military: OCHRE,
+  Medical: OCHRE,
+  Profession: OCHRE,
+  'Farm and wild': OCHRE,
+  'Corpses and graves': OCHRE,
+  'Dungeon and special': OCHRE,
+  'Unidentified containers': OCHRE,
+  Gathering: OCHRE,
+  Enemies: '#cf4f3b',
 };
 const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '?', color: '#a59b8c', shape: 'round' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
 const markerName = (m) => m.title || categoryOf(m).name;
+// Where on the sheet a point lies, to tell two points of the same type apart.
+const areaOf = (m) => {
+  const ns = m.y < 0.36 ? 'north' : m.y > 0.64 ? 'south' : '';
+  const ew = m.x < 0.36 ? 'west' : m.x > 0.64 ? 'east' : '';
+  return ns && ew ? `${ns}-${ew}` : ns || ew || 'centre';
+};
 const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name}.webp`, alt: '', decoding: 'async' });
 // The round badge of a type: the game's picture when there is one, otherwise the emoji.
 const typeIcon = (cat, size = '') =>
@@ -261,6 +269,10 @@ function initMap() {
   });
 
   map.on('zoom', updatePinScale);
+  // A zoom or drag by hand leaves the fitted view; the fit button and a new map return to it.
+  map.on('dragstart', () => (fitted = false));
+  $('#map').addEventListener('wheel', () => (fitted = false), { passive: true });
+  $('#map').addEventListener('touchstart', () => (fitted = false), { passive: true });
   map.on('resize', updateZoomLimits);
   map.on('click', (e) => {
     closeContextMenu();
@@ -273,9 +285,10 @@ function initMap() {
 
   $('#zoom-controls').addEventListener('click', (e) => {
     const action = e.target.closest('button')?.dataset.zoom;
+    if (action !== 'fit') fitted = false;
     if (action === 'in') map.zoomIn();
     else if (action === 'out') map.zoomOut();
-    else if (action === 'fit') map.flyToBounds(mapBounds, { duration: 0.5 });
+    else if (action === 'fit') fitMap(true);
   });
 }
 
@@ -287,10 +300,33 @@ function updateZoomLimits() {
   map.setMaxZoom(Math.max(fit + 2.5, 2));
 }
 
+// The whole sheet on a wide screen. A phone opens filling its height instead, so the map is not a stamp.
+function fitMap(animate) {
+  fitted = true;
+  if (window.innerWidth <= 760) map.setView(mapBounds.getCenter(), map.getBoundsZoom(mapBounds, true), { animate });
+  else map.fitBounds(mapBounds, { animate, duration: 0.3, padding: [24, 24] });
+}
+
+// The details panel takes its own column, so the map gets narrower instead of being covered.
+let fitted = true;
+function onDrawerToggle() {
+  if (window.innerWidth <= 760) return;
+  const wasFit = fitted;
+  map.invalidateSize({ pan: false });
+  updateZoomLimits();
+  if (wasFit) fitMap(true);
+  else if (state.selectedId && state.markers.get(state.selectedId)) {
+    const m = state.markers.get(state.selectedId);
+    revealOnMap(toLatLng(m.x, m.y));
+  }
+  updatePinScale();
+}
+
 function updatePinScale() {
   const span = map.getMaxZoom() - map.getMinZoom() || 1;
   const t = (map.getZoom() - map.getMinZoom()) / span;
-  $('#map').style.setProperty('--pin-scale', (0.72 + clamp(t, 0, 1) * 0.5).toFixed(3));
+  const small = window.innerWidth <= 760 ? 0.82 : 1;
+  $('#map').style.setProperty('--pin-scale', ((0.74 + clamp(t, 0, 1) * 0.56) * small).toFixed(3));
 }
 
 function showMap(id) {
@@ -306,7 +342,8 @@ function showMap(id) {
   overlay = L.imageOverlay(def.image, mapBounds, { className: 'map-image', alt: `${def.name} map` }).addTo(map);
   updateZoomLimits();
   map.setMaxBounds(mapBounds.pad(0.4));
-  map.fitBounds(mapBounds, { animate: false, padding: [24, 24] });
+  fitMap(false);
+  $('#topbar-map').textContent = def.name;
   updatePinScale();
 
   renderMapTabs();
@@ -407,10 +444,9 @@ function markSelected() {
 }
 
 function revealOnMap(latlng) {
-  const drawerWidth = drawer.hidden || window.innerWidth < 760 ? 0 : drawer.offsetWidth;
   map.panInside(latlng, {
-    paddingTopLeft: [48, 48],
-    paddingBottomRight: [drawerWidth + 48, 48],
+    paddingTopLeft: [56, 56],
+    paddingBottomRight: [56, 56],
     duration: 0.35,
   });
 }
@@ -498,6 +534,7 @@ function renderFilters() {
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
           h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
+          h('span', { class: 'filter-act', 'aria-hidden': 'true' }, state.hidden.has(cat.id) ? 'Show' : 'Hide'),
         ),
       ),
     );
@@ -534,35 +571,32 @@ function renderResults() {
   const best = (r) => Math.max(-1, ...r.hits.map((l) => l.chance ?? -1));
   here.sort((a, b) => best(b) - best(a) || markerName(a.m).localeCompare(markerName(b.m)));
 
+  const hoverPin = (id, on) => {
+    const el = pins.get(id) && pins.get(id).getElement();
+    if (el) el.classList.toggle('hover', on);
+  };
   const rows = here.map(({ m, hits }) => {
     const cat = categoryOf(m);
+    const top = hits[0];
+    const keyHit = m.keyItem && tokens.some((t) => m.keyItem.toLowerCase().includes(t));
     return h(
       'button',
       {
         type: 'button',
         class: `result${m.id === state.selectedId ? ' active' : ''}`,
         onclick: () => select(m.id, { fly: true }),
+        onmouseenter: () => hoverPin(m.id, true),
+        onmouseleave: () => hoverPin(m.id, false),
       },
       typeIcon(cat),
       h(
         'span',
         { class: 'result-text' },
         h('span', { class: 'result-title' }, markerName(m)),
-        m.title ? h('span', { class: 'result-sub' }, cat.name) : null,
-        enemiesOf(m).length ? h('span', { class: 'result-sub' }, enemyNames(m)) : null,
-        m.keyItem && tokens.some((t) => m.keyItem.toLowerCase().includes(t))
-          ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem))
-          : null,
-        hits.length
-          ? h(
-              'span',
-              { class: 'chips' },
-              hits.slice(0, 4).map((l) =>
-                h('span', { class: 'chip' }, l.item, l.chance !== null && l.chance !== undefined ? ` ${formatChance(l.chance)}` : ''),
-              ),
-            )
-          : null,
+        h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
+        keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
     );
   });
 
@@ -583,8 +617,9 @@ function renderResults() {
         'span',
         { class: 'result-text' },
         h('span', { class: 'result-title' }, cat.name),
-        h('span', { class: 'chips' }, h('span', { class: 'chip' }, itemLink(itemOf(hit.id), hit.item), ` ${formatChance(hit.chance)}`)),
+        h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
+      h('span', { class: 'result-chance' }, meter(hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
     ),
   );
 
@@ -724,8 +759,11 @@ function rememberCategory(id) {
   localStorage.setItem('hh.recent', JSON.stringify(ids));
 }
 
+let ghostPin = null;
 function closeContextMenu() {
   $('#context-menu').hidden = true;
+  if (ghostPin) ghostPin.remove();
+  ghostPin = null;
 }
 
 function onContextMenu(e) {
@@ -804,6 +842,7 @@ function onContextMenu(e) {
     });
     renderList('');
     menu.replaceChildren(h('p', { class: 'menu-title' }, 'Add a point here'), search, list);
+    ghostPin = L.marker(e.latlng, { icon: L.divIcon({ className: 'ghost-pin', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, keyboard: false }).addTo(map);
     placeMenu(menu, e.originalEvent);
     if (window.matchMedia('(pointer: fine)').matches) search.focus({ preventScroll: true });
     return;
@@ -815,8 +854,11 @@ function onContextMenu(e) {
 function placeMenu(menu, pointer) {
   menu.hidden = false;
   const rect = menu.getBoundingClientRect();
-  menu.style.left = `${clamp(pointer.clientX, 8, window.innerWidth - rect.width - 8)}px`;
-  menu.style.top = `${clamp(pointer.clientY, 8, window.innerHeight - rect.height - 8)}px`;
+  // Beside the clicked spot, not on top of it.
+  const gap = 18;
+  const left = pointer.clientX + gap + rect.width > window.innerWidth - 8 ? pointer.clientX - gap - rect.width : pointer.clientX + gap;
+  menu.style.left = `${clamp(left, 8, window.innerWidth - rect.width - 8)}px`;
+  menu.style.top = `${clamp(pointer.clientY - 28, 8, window.innerHeight - rect.height - 8)}px`;
   const first = menu.querySelector('button');
   if (first) first.focus({ preventScroll: true });
 }
@@ -942,9 +984,10 @@ function lootTable(title, list, tokens) {
         const hit = tokens.length && tokens.some((t) => l.item.toLowerCase().includes(t));
         return h(
           'li',
-          { class: `${hit ? 'hit ' : ''}typed-loot`, style: { '--p': `${Math.min(100, l.chance ?? 0)}%` } },
+          { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
+          l.chance !== null && l.chance !== undefined ? meter(l.chance) : null,
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
@@ -969,30 +1012,56 @@ function gameLootSection(cat, tokens) {
   function lootTableSection(t) {
     const asked = tokens.filter((x) => !cat.name.toLowerCase().includes(x));
     const isHit = (r) => asked.length > 0 && asked.every((x) => r.item.toLowerCase().includes(x));
-    const hits = t.rows.filter(isHit);
-    const short = 12;
+    const short = 14;
     let showAll = false;
     let filter = '';
-    const list = h('ul', { class: 'loot game-loot' });
+    const list = h('ul', { class: 'tiers' });
     const more = h('button', { type: 'button', class: 'link-btn' });
-    // The bar behind a row compares it with the likeliest item of the table.
-    const top = Math.max(0.0001, ...t.rows.map((r) => r.chance));
-    const line = (r, hit) =>
+    // Items that share a chance sit together on one line, so forty equal rows become one.
+    const tier = (label, chance, rows, take = rows.length) =>
       h(
         'li',
-        { class: hit ? 'hit' : '', style: { '--p': `${Math.max(1.5, (r.chance / top) * 100).toFixed(1)}%` } },
-        lootIcon(r),
-        h('span', { class: 'loot-name' }, itemLink(itemOf(r.id), r.item), r.kind ? h('small', null, r.kind) : null),
-        h('span', { class: 'loot-chance', title: r.chance > 0 ? `About 1 in ${Math.max(1, Math.round(100 / r.chance)).toLocaleString('en')}` : '' }, formatChance(r.chance)),
+        { class: 'tier' },
+        h('div', { class: 'tier-head' }, h('span', { class: 'loot-chance' }, label), chance === null ? null : meter(chance), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
+        h(
+          'div',
+          { class: 'tier-items' },
+          rows.slice(0, take).map((r) => h('span', { class: `item-ref${isHit(r) ? ' hit' : ''}` }, lootIcon(r), itemLink(itemOf(r.id), r.item))),
+          take < rows.length ? h('button', { type: 'button', class: 'link-btn', onclick: () => more.click() }, `and ${rows.length - take} more`) : null,
+        ),
       );
     const render = () => {
       const words = tokensOf(filter);
-      let rows = words.length ? t.rows.filter((r) => words.every((w) => `${r.item} ${r.kind} ${game.rarities[r.rarity]}`.toLowerCase().includes(w))) : t.rows;
-      if (!words.length && hits.length) rows = [...hits, ...rows.filter((r) => !isHit(r))];
-      const limit = showAll || words.length ? rows.length : Math.max(short, hits.length);
-      setKids(list, rows.slice(0, limit).map((r) => line(r, isHit(r))), rows.length ? null : h('li', { class: 'muted' }, 'No item matches.'));
-      more.hidden = Boolean(words.length) || t.rows.length <= limit && !showAll;
-      more.textContent = showAll ? 'Show fewer' : `Show all ${t.rows.length}`;
+      const rows = words.length ? t.rows.filter((r) => words.every((w) => `${r.item} ${r.kind} ${game.rarities[r.rarity]}`.toLowerCase().includes(w))) : t.rows;
+      const tiers = [];
+      for (const r of rows) {
+        const label = formatChance(r.chance);
+        const last = tiers[tiers.length - 1];
+        if (last && last.label === label) last.rows.push(r);
+        else tiers.push({ label, chance: r.chance, rows: [r] });
+      }
+      // The short view shows about fourteen items: whole tiers first, then the start of the next one.
+      let shown = tiers.map((x) => ({ ...x, take: x.rows.length }));
+      if (!showAll && !words.length) {
+        shown = [];
+        let n = 0;
+        for (const x of tiers) {
+          const hit = x.rows.some(isHit);
+          if (n >= short && !hit) continue;
+          const take = hit ? x.rows.length : Math.min(x.rows.length, Math.max(4, short - n));
+          const rowsFirst = hit ? [...x.rows.filter(isHit), ...x.rows.filter((r) => !isHit(r))] : x.rows;
+          shown.push({ ...x, rows: rowsFirst, take: hit ? Math.min(rowsFirst.length, Math.max(x.rows.filter(isHit).length, 6)) : take });
+          n += take;
+        }
+      }
+      setKids(
+        list,
+        !words.length && t.always.length ? tier('Always', null, t.always) : null,
+        shown.map((x) => tier(x.label, x.chance, x.rows, x.take)),
+        rows.length ? null : h('li', { class: 'muted' }, 'No item matches.'),
+      );
+      more.hidden = Boolean(words.length) || (!showAll && shown.length === tiers.length && shown.every((x) => x.take === x.rows.length));
+      more.textContent = showAll ? 'Show fewer' : `Show all ${t.rows.length} items`;
     };
     more.addEventListener('click', () => {
       showAll = !showAll;
@@ -1006,28 +1075,8 @@ function gameLootSection(cat, tokens) {
         'h3',
         { class: 'loot-head' },
         h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `Drops from every ${cat.name}` : `Loot in every ${cat.name}`),
-        h('span', null, 'Chance'),
+        h('span', null, cat.enemy ? 'Chance per kill' : 'Chance per opening'),
       ),
-      h(
-        'p',
-        { class: 'muted game-note' },
-        `Chance of at least one per ${cat.enemy ? 'kill' : 'opening'}, which ${cat.enemy ? 'drops' : 'holds'} ${itemCount(t.min, t.max)} of ${t.rows.length} possible. Game files, ${gameDate()}.`,
-      ),
-      t.always.length
-        ? h(
-            'ul',
-            { class: 'loot game-loot' },
-            t.always.map((r) =>
-              h(
-                'li',
-                { class: 'hit' },
-                lootIcon(r),
-                h('span', { class: 'loot-name' }, itemLink(itemOf(r.id), r.item), h('small', null, 'Always')),
-                h('span', { class: 'loot-chance' }, formatChance(r.chance)),
-              ),
-            ),
-          )
-        : null,
       t.rows.length > short
         ? h('input', {
             type: 'search',
@@ -1042,6 +1091,7 @@ function gameLootSection(cat, tokens) {
         : null,
       list,
       more,
+      h('p', { class: 'muted table-foot' }, `The chance is for at least one. Game files, ${gameDate()}.`),
     );
   }
 }
@@ -1062,9 +1112,9 @@ function renderView(m) {
   // The short facts at the top: how often it is there, what it costs and how much it holds.
   const facts = [];
   if (spawn !== null) {
-    facts.push({ label: cat.spawnPoint ? 'Enemies here' : 'Spawns here', value: formatSpawn(spawn), hint: ownSpawn ? 'noted for this spot' : 'of its spots, game files' });
+    facts.push({ label: 'Spawn chance', value: formatSpawn(spawn), hint: ownSpawn ? 'reported for this spot' : 'default for this type, game files' });
   } else if (fromGame.length && !cat.enemy && !cat.spawnPoint) {
-    facts.push({ label: 'Spawns here', value: 'Always', hint: 'no spawn roll in the game files' });
+    facts.push({ label: 'Spawn chance', value: 'Always', hint: 'no spawn roll in the game files' });
   }
   if (m.keyItem) {
     const key = itemOf(m.keyItem);
@@ -1074,7 +1124,7 @@ function renderView(m) {
   }
   if (!cat.spawnPoint && fromGame.length === 1) {
     const [t] = fromGame;
-    facts.push({ label: cat.enemy ? 'Drops' : 'Holds', value: t.min === t.max ? String(t.min) : `${t.min}\u2013${t.max}`, hint: `of ${t.rows.length} possible items` });
+    facts.push({ label: cat.enemy ? 'Drops' : 'Holds', value: t.min === t.max ? String(t.min) : `${t.min}\u2013${t.max}`, hint: `${t.max === 1 ? 'item' : 'items'} of ${t.rows.length} possible` });
   }
 
   drawer.hidden = false;
@@ -1498,6 +1548,7 @@ function renderEdit() {
           },
           itemIcon(k),
           k.n,
+          active ? icon('check', 13) : null,
         );
       }),
       shown.length < keys.length
@@ -1549,6 +1600,7 @@ function renderEdit() {
           },
           typeIcon(e),
           e.name,
+          chosen.has(e.id) ? icon('check', 13) : null,
         ),
       ),
     );
@@ -2091,6 +2143,12 @@ function initGlobalEvents() {
 
   $('#sidebar-toggle').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
   $('#scrim').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
+  $('#topbar-title').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
+  $('#topbar-search').addEventListener('click', () => {
+    document.body.classList.add('sidebar-open');
+    setTimeout(() => $('#search').focus(), 250);
+  });
+  new MutationObserver(onDrawerToggle).observe(drawer, { attributes: true, attributeFilter: ['hidden'] });
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('beforeunload', (e) => {
     if (state.edit && state.edit.dirty) e.preventDefault();

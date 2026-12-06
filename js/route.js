@@ -267,7 +267,7 @@ function itemLine(entry) {
   const { item } = entry;
   let text;
   if (entry.stops) {
-    text = `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'}, ${ctx.formatChance(entry.chance)} for at least one`;
+    text = `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'} \u00b7 ${ctx.formatChance(entry.chance)} for at least one`;
   } else {
     const types = ctx.dropsOf(item).slice(0, 3);
     const other = elsewhere(item);
@@ -346,17 +346,17 @@ function render() {
 
   setKids(
     box,
-    h('div', { class: 'route-head' }, h('h2', null, 'Route planner'), h('button', { type: 'button', class: 'link-btn', onclick: () => toggleRoute(false) }, 'Close')),
-    h('p', { class: 'muted' }, 'List what you need. The planner picks the best spots placed on this map and the shortest walk between them.'),
+    h('div', { class: 'route-head' }, h('h2', null, 'Route planner'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close the route planner', onclick: () => toggleRoute(false) }, icon('close', 16))),
+    route.wanted.length ? null : h('p', { class: 'muted' }, 'List what you need. The planner picks the best spots placed on this map and the shortest walk between them.'),
     h('div', { class: 'route-add' }, input, suggestions),
     plan && plan.items.length ? h('ul', { class: 'route-items' }, plan.items.map(itemLine)) : null,
     route.wanted.length
       ? [
-          h('div', { class: 'route-option' }, h('span', null, 'Spots for each item'), h('div', { class: 'segmented' }, choice('Best', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
+          h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('Best', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
           h(
             'div',
             { class: 'route-option' },
-            h('span', null, route.picking ? 'Click the map where you start' : route.start ? 'Start is set' : 'Start anywhere'),
+            h('span', null, route.picking ? 'Click the map where you start' : route.start ? 'Start is set' : 'Start anywhere on the map'),
             route.start || route.picking
               ? h(
                   'button',
@@ -404,7 +404,7 @@ function render() {
       : null,
     stops.length
       ? [
-          h('h3', null, stops.length === 1 ? '1 stop' : `${stops.length} stops`),
+          h('h3', { class: 'route-sum' }, h('span', null, stops.length === 1 ? '1 stop' : `${stops.length} stops`), plan.end ? h('span', null, `ends at ${ctx.markerName(plan.end.m)}`) : null),
           h(
             'ol',
             { class: 'route-stops' },
@@ -421,7 +421,7 @@ function render() {
                     'span',
                     { class: 'result-text' },
                     h('span', { class: 'result-title' }, ctx.markerName(s.m)),
-                    h('span', { class: 'chips' }, s.items.map((x) => h('span', { class: 'chip' }, `${x.item.n} ${ctx.formatChance(x.chance)}`))),
+                    h('span', { class: 'result-sub' }, s.items.map((x) => `${x.item.n} ${ctx.formatChance(x.chance)}`).join(' \u00b7 ')),
                   ),
                 ),
               ),

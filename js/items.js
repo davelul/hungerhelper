@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids, icon } from './dom.js';
+import { h, setKids, icon, meter } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -226,9 +226,8 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
-  const topDrop = Math.max(0.0001, ...drops.map((d) => d.chance));
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', { style: { '--p': `${Math.max(1.5, (chance / topDrop) * 100).toFixed(1)}%` } }, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -282,6 +281,15 @@ export function renderItemPage(root, id, ctx) {
     cosRows.length ? h('div', { class: 'sub' }, h('h3', null, cosRows.length === 1 ? 'Material for 1 cosmetic' : `Material for ${cosRows.length} cosmetics`), shortList(cosRows, 8, 'plain')) : null,
   );
 
+  // The three figures beside the name: the best place to look, how much it is used, what it is worth.
+  const heroFacts = [];
+  if (drops.length) heroFacts.push({ label: 'Best source', value: ctx.formatChance(drops[0].chance), hint: `${drops[0].cat.name}${drops.length > 1 ? `, and ${drops.length - 1} more` : ''}` });
+  else if (u.madeBy.length) heroFacts.push({ label: 'Source', value: 'Crafted', hint: u.madeBy[0].p.join(', ') || 'any profession' });
+  else if (u.vendors.length) heroFacts.push({ label: 'Source', value: 'Shop', hint: u.vendors[0].n });
+  const useCount = u.usedIn.length + u.questNeed.length + u.cosmetics.length;
+  if (useCount) heroFacts.push({ label: 'Used in', value: String(useCount), hint: [u.usedIn.length ? `${u.usedIn.length} ${u.usedIn.length === 1 ? 'recipe' : 'recipes'}` : null, u.questNeed.length ? `${u.questNeed.length} quest ${u.questNeed.length === 1 ? 'step' : 'steps'}` : null, u.cosmetics.length ? `${u.cosmetics.length} ${u.cosmetics.length === 1 ? 'cosmetic' : 'cosmetics'}` : null].filter(Boolean).join(', ') });
+  if (item.v) heroFacts.push({ label: 'Base value', value: item.v.toLocaleString('en'), hint: 'before the trader\u2019s cut' });
+
   setKids(
     root,
     h(
@@ -295,10 +303,11 @@ export function renderItemPage(root, id, ctx) {
         h(
           'div',
           null,
-          h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null, item.v ? h('span', null, `Base value ${item.v.toLocaleString('en')}`) : null),
+          h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
           h('h1', null, item.n),
           item.d ? h('p', { class: 'page-desc' }, item.d) : null,
         ),
+        heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
       ),
       h('div', { class: `page-cols${find && used ? '' : ' single'}` }, find, used),
       !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,
