@@ -62,6 +62,7 @@ const state = {
   hidden: new Set(JSON.parse(localStorage.getItem('hh.hidden') || '[]')),
   query: '',
   selectedId: null,
+  sideOpen: false,
   edit: null,
   showAllTypes: false,
   itemId: null,
@@ -271,6 +272,7 @@ function initMap() {
   });
 
   map.on('zoom', updatePinScale);
+  map.on('zoomend', () => updateMaxBounds());
   map.on('resize', updateZoomLimits);
   map.on('click', (e) => {
     closeContextMenu();
@@ -287,6 +289,20 @@ function initMap() {
     else if (action === 'out') map.zoomOut();
     else if (action === 'fit') fitMap(true, true);
   });
+}
+
+// The map may be dragged a little past its edge. While the details panel covers the right side of a wide
+// screen, it may also be dragged left by the width of the panel, so nothing stays hidden under it.
+function updateMaxBounds(enforce = true) {
+  if (!mapBounds) return;
+  const bounds = mapBounds.pad(0.06);
+  if (!drawer.hidden && window.innerWidth > 760) {
+    const scale = map.getZoomScale(map.getZoom(), 0);
+    bounds.extend([bounds.getNorth(), bounds.getEast() + (drawer.offsetWidth + 40) / scale]);
+  }
+  // Without `enforce` the limit only takes effect at the next move, so it cannot cut into a pan that is about to start.
+  if (enforce) map.setMaxBounds(bounds);
+  else map.options.maxBounds = bounds;
 }
 
 function updateZoomLimits() {
@@ -332,7 +348,7 @@ function showMap(id) {
 
   overlay = L.imageOverlay(def.image, mapBounds, { className: 'map-image', alt: `${def.name} map` }).addTo(map);
   updateZoomLimits();
-  map.setMaxBounds(mapBounds.pad(0.06));
+  updateMaxBounds();
   fitMap(false);
   $('#topbar-map').textContent = def.name;
   updatePinScale();
@@ -375,9 +391,12 @@ function pinIcon(m) {
   // A spawn of one kind of enemy shows that enemy.
   const img = cat.locked && key && key.i ? key.i : enemies.length === 1 && enemies[0].img ? enemies[0].img : cat.img;
   const step = routeStep(m.id);
+  const spawn = spawnOf(m);
+  const share = spawn === null ? null : Array.isArray(spawn) ? (spawn[0] + spawn[1]) / 2 : spawn;
+  const arc = share !== null && share < 100;
   const el = h(
     'div',
-    { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}${arc ? ' has-arc' : ''}`, style: arc ? { '--c': cat.color, '--arc': `${Math.max(6, share).toFixed(0)}%` } : { '--c': cat.color } },
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
     !step && m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
     !step && enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
@@ -438,15 +457,54 @@ function markSelected() {
   }
 }
 
-function revealOnMap(latlng) {
-  // Keep the point clear of the details panel: it lies over the right side, or over the bottom on a phone.
+// Pans the map by `shift` pixels and, in the same move, far enough to keep the point clear of the details panel:
+// the panel lies over the right side, or over the bottom on a phone.
+function revealOnMap(latlng, shift = 0) {
   const phone = window.innerWidth <= 760;
   const shown = !drawer.hidden;
-  map.panInside(latlng, {
-    paddingTopLeft: [56, phone ? 80 : 56],
-    paddingBottomRight: [shown && !phone ? drawer.offsetWidth + 70 : 56, shown && phone ? drawer.offsetHeight + 40 : 56],
-    duration: 0.35,
-  });
+  const half = map.getSize().divideBy(2);
+  const center = map.project(map.getCenter()).add([shift, 0]);
+  let dx = 0;
+  let dy = 0;
+  if (latlng) {
+    const p = map.project(latlng);
+    const min = center.subtract(half).add([56, phone ? 80 : 56]);
+    const max = center.add(half).subtract([shown && !phone ? drawer.offsetWidth + 70 : 56, shown && phone ? drawer.offsetHeight + 40 : 56]);
+    dx = p.x < min.x ? p.x - min.x : p.x > max.x ? p.x - max.x : 0;
+    dy = p.y < min.y ? p.y - min.y : p.y > max.y ? p.y - max.y : 0;
+  }
+  if (!dx && !dy && !shift) return;
+  map.panTo(map.unproject(center.add([dx, dy])), { animate: true, duration: 0.35 });
+}
+
+// On a wide screen the sidebar folds to a narrow rail while a point is open, unless it is in use
+// (a search, the route planner, or opened from the rail). The map keeps its place on the screen at
+// the switch and then slides to its new left edge.
+let railShift = 0;
+function syncRail() {
+  const want = window.innerWidth > 1100 && !drawer.hidden && !state.query.trim() && !route.open && !state.sideOpen;
+  if (document.body.classList.contains('rail') === want) return;
+  const stage = $('#map');
+  const before = stage.getBoundingClientRect().left;
+  document.body.classList.toggle('rail', want);
+  if (!map) return;
+  const moved = before - stage.getBoundingClientRect().left;
+  if (!moved) return;
+  // no limit while the view is put back, or Leaflet would re-centre a view that is wider than the sheet
+  map.options.maxBounds = L.latLngBounds([[-1e7, -1e7], [1e7, 1e7]]);
+  map.invalidateSize({ pan: false });
+  map.panBy([-moved, 0], { animate: false });
+  railShift += moved;
+  updateMaxBounds(false);
+  queueMicrotask(settleRail);
+}
+
+function settleRail() {
+  const shift = railShift;
+  railShift = 0;
+  if (!shift) return;
+  const m = drawer.hidden ? null : state.markers.get(state.selectedId);
+  revealOnMap(m && m.mapId === state.mapId ? toLatLng(m.x, m.y) : null, shift);
 }
 
 /* -------------------------------------------------------------- sidebar */
@@ -519,7 +577,6 @@ function renderFilters() {
         },
         h('span', { class: `group-key ${items[0].shape || 'round'}`, style: { '--c': items[0].color }, 'aria-hidden': 'true' }),
         h('span', { class: 'group-name' }, group.group),
-        h('span', { class: 'group-count' }, String(ids.reduce((n, id) => n + (counts.get(id) || 0), 0))),
       ),
       items.map((cat) =>
         h(
@@ -532,8 +589,8 @@ function renderFilters() {
           }),
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
-          (counts.get(cat.id) || 0) > 1 ? h('span', { class: 'filter-count' }, `\u00d7${counts.get(cat.id)}`) : null,
           h('span', { class: 'filter-act', title: state.hidden.has(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(state.hidden.has(cat.id) ? 'eye-off' : 'eye', 15)),
+          h('span', { class: 'filter-count', title: `${counts.get(cat.id) || 0} on this map` }, String(counts.get(cat.id) || 0)),
         ),
       ),
     );
@@ -544,7 +601,15 @@ function renderFilters() {
     head,
     groups,
     used.size ? null : h('p', { class: 'muted' }, 'No points yet. Right-click the map to add the first one.'),
-    [...used].some((id) => (state.categories.get(id) || {}).size) ? h('p', { class: 'legend-note' }, 'A smaller or larger pin is the small or large kind of the same container.') : null,
+    used.size
+      ? h(
+          'p',
+          { class: 'legend-note' },
+          h('span', { class: 'note-arc', 'aria-hidden': 'true' }),
+          'The ring of a pin fills with its spawn chance: a whole ring is always there.',
+          [...used].some((id) => (state.categories.get(id) || {}).size) ? ' A smaller or larger pin is the small or large kind of the same container.' : null,
+        )
+      : null,
   );
   $('#filters').classList.toggle('dimmed', Boolean(state.query.trim()));
 }
@@ -597,7 +662,7 @@ function renderResults() {
         h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
-      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, chance(formatChance(top.chance), top.chance)) : null,
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, chance(formatChance(top.chance), top.chance, bestHere)) : null,
     );
   });
 
@@ -620,7 +685,7 @@ function renderResults() {
         h('span', { class: 'result-title' }, cat.name),
         h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
-      h('span', { class: 'result-chance' }, chance(formatChance(hit.chance), hit.chance)),
+      h('span', { class: 'result-chance' }, chance(formatChance(hit.chance), hit.chance, types[0].hit.chance)),
     ),
   );
 
@@ -935,6 +1000,9 @@ function closeDrawer() {
   state.selectedId = null;
   drawer.hidden = true;
   drawer.replaceChildren();
+  state.sideOpen = false;
+  syncRail();
+  updateMaxBounds(!railShift);
   markSelected();
   renderResults();
   writeHash();
@@ -959,8 +1027,10 @@ function select(id, { fly = false } = {}) {
   renderResults();
   writeHash();
   const latlng = toLatLng(m.x, m.y);
+  const shift = railShift;
+  railShift = 0;
   if (fly) map.flyTo(latlng, Math.max(map.getZoom(), map.getMinZoom() + 1.6), { duration: 0.6 });
-  else revealOnMap(latlng);
+  else revealOnMap(latlng, shift);
 }
 
 function drawerHeader(cat, title, subtitle, onClose, onMore) {
@@ -1100,7 +1170,7 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          chance(l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?', l.chance),
+          chance(l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?', l.chance, Math.max(0, ...sorted.map((x) => x.chance || 0))),
         );
       }),
     ),
@@ -1128,13 +1198,14 @@ function gameLootSection(cat, tokens) {
     let showAll = false;
     let filter = '';
     const list = h('ul', { class: 'tiers' });
+    const topChance = t.rows.reduce((n, r) => Math.max(n, r.chance), 0);
     const more = h('button', { type: 'button', class: 'link-btn' });
     // Items that share a chance sit together on one line, so forty equal rows become one.
     const tier = (label, chance_, rows, take = rows.length) =>
       h(
         'li',
         { class: 'tier' },
-        h('div', { class: 'tier-head' }, chance(label, chance_), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
+        h('div', { class: 'tier-head' }, chance(label, chance_, topChance), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
         h(
           'div',
           { class: 'tier-items' },
@@ -1189,7 +1260,7 @@ function gameLootSection(cat, tokens) {
         { class: 'loot-title' },
         h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `What a ${cat.name} can drop` : `What a ${cat.name} can hold`),
       ),
-      h('p', { class: 'muted table-note', title: `Read from the game files, ${gameDate()}` }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'}. Chance of at least one ${cat.enemy ? 'per kill' : 'per opening'}, from the game files.`),
+      h('p', { class: 'muted table-note', title: `Read from the game files, ${gameDate()}` }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'} from the game files. Chance of at least one ${cat.enemy ? 'per kill' : 'per opening'}. Lines compare with the top row.`),
       t.rows.length > short
         ? h('input', {
             type: 'search',
@@ -1240,16 +1311,18 @@ function renderView(m) {
   }
   if (!cat.spawnPoint && fromGame.length === 1) {
     const [t] = fromGame;
-    facts.push({ label: cat.enemy ? 'Drops' : 'Holds', value: t.min === t.max ? String(t.min) : `${t.min}\u2013${t.max}`, hint: `${t.max === 1 ? 'item' : 'items'} of ${t.rows.length} possible` });
+    facts.push({ label: cat.enemy ? 'Drops' : 'Holds', value: t.min === t.max ? String(t.min) : `${t.min}\u2013${t.max}`, hint: `${t.max === 1 ? 'item' : 'items'} of ${t.rows.length} possible`, unit: t.max === 1 ? 'item' : 'items' });
   }
 
   drawer.hidden = false;
+  syncRail();
+  updateMaxBounds(false);
   drawer.replaceChildren(
     drawerHeader(cat, markerName(m), m.title ? cat.name : null, closeDrawer, (anchor) => openPointMenu(m, anchor)),
     h(
       'div',
       { class: 'drawer-body' },
-      facts.length ? h('dl', { class: 'facts' }, facts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
+      facts.length ? h('dl', { class: 'facts' }, facts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value, f.unit ? h('span', { class: 'fact-unit' }, ` ${f.unit}`) : null), f.hint ? h('small', null, f.hint) : null))) : null,
       m.notes ? h('section', { class: 'block note-block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       cat.spawnNote && !ownSpawn ? h('p', { class: 'muted game-note' }, cat.spawnNote) : null,
       cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
@@ -1900,6 +1973,8 @@ function renderEdit() {
   edit.dirty = wasDirty;
 
   drawer.hidden = false;
+  syncRail();
+  updateMaxBounds(false);
   drawer.replaceChildren(headSlot, form);
   if (edit.isNew) form.querySelector('input[type="text"]').focus({ preventScroll: true });
 }
@@ -2192,6 +2267,7 @@ function initGlobalEvents() {
   });
   search.addEventListener('input', () => {
     state.query = search.value;
+    syncRail();
     renderResults();
     renderFilters();
     syncPins();
@@ -2208,6 +2284,8 @@ function initGlobalEvents() {
     }
     if (state.itemId && e.key !== 'Escape') return;
     if (e.key === '/' && !typing) {
+      state.sideOpen = true;
+      syncRail();
       e.preventDefault();
       search.focus();
       search.select();
@@ -2257,6 +2335,19 @@ function initGlobalEvents() {
   const closeSidebar = () => document.body.classList.remove('sidebar-open');
   const toggleSidebar = () => (document.body.classList.contains('sidebar-open') ? closeSidebar() : openSidebar());
   $('#sidebar-toggle').addEventListener('click', toggleSidebar);
+  $('#rail').addEventListener('click', (e) => {
+    const what = e.target.closest('button')?.dataset.rail;
+    if (!what) return;
+    if (what === 'route') {
+      $('#route-toggle').click();
+      return;
+    }
+    state.sideOpen = true;
+    syncRail();
+    if (what === 'search') $('#search').focus();
+  });
+  document.addEventListener('hh:layout', syncRail);
+  window.addEventListener('resize', syncRail);
   $('#sidebar-close').addEventListener('click', closeSidebar);
   $('#scrim').addEventListener('click', closeSidebar);
   let mapMenuWasOpen = false;

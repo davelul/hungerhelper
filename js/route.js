@@ -286,6 +286,7 @@ export function toggleRoute(open = !route.open) {
   route.picking = false;
   document.body.classList.toggle('route-open', open);
   $('#route-toggle').setAttribute('aria-pressed', String(open));
+  document.dispatchEvent(new CustomEvent('hh:layout'));
   refreshRoute();
 }
 

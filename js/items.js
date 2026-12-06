@@ -233,8 +233,9 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
+  const bestDrop = drops.reduce((n, x) => Math.max(n, x.chance || 0), 0);
   const dropRows = drops.map(({ cat, chance: value, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value)),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value, bestDrop)),
   );
   const find = section(
     'Where to find it',
@@ -244,7 +245,7 @@ export function renderItemPage(root, id, ctx) {
           'div',
           { class: 'sub wide' },
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The line under a figure shows its size on a square-root scale: the full line is 100%.'),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. Lines compare with the best source.'),
           shortList(dropRows, 12, 'drops'),
         )
       : null,
