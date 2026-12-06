@@ -1365,3 +1365,39 @@ dialog label {
 .block > .link-btn {
   margin-top: 6px;
 }
+
+/* ------------------------------------------------------------------ keys */
+
+.pin-key {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  background: #17130e;
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.key-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: rgba(217, 178, 95, 0.12);
+  border: 1px solid rgba(217, 178, 95, 0.45);
+  border-radius: var(--radius);
+}
+
+.key-note strong {
+  color: var(--gold);
+}
+
+.chip.key {
+  border-color: var(--gold);
+}

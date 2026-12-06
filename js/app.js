@@ -175,7 +175,7 @@ function matchMarker(m, tokens) {
   const own = m.loot || [];
   const shared = state.categoryLoot[m.categoryId] || [];
   const fromGame = gameItems(cat);
-  const text = [m.title, m.notes, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item), fromGame.text]
+  const text = [m.title, m.notes, m.keyItem, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item), fromGame.text]
     .join('\n')
     .toLowerCase();
   if (!tokens.every((t) => text.includes(t))) return null;
@@ -280,6 +280,7 @@ function pinIcon(m) {
     'div',
     { class: `pin${m.media && m.media.length ? ' has-media' : ''}`, style: { '--c': cat.color } },
     h('span', { class: 'pin-icon' }, cat.icon),
+    m.keyItem ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, '🔑') : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [32, 32], iconAnchor: [16, 16] });
 }
@@ -288,6 +289,7 @@ function pinLabel(m) {
   const parts = [markerName(m)];
   const spawn = spawnOf(m);
   if (spawn !== null) parts.push(formatChance(spawn));
+  if (m.keyItem) parts.push(`🔑 ${m.keyItem}`);
   return parts.join(' · ');
 }
 
@@ -470,6 +472,9 @@ function renderResults() {
         { class: 'result-text' },
         h('span', { class: 'result-title' }, markerName(m)),
         m.title ? h('span', { class: 'result-sub' }, cat.name) : null,
+        m.keyItem && tokens.some((t) => m.keyItem.toLowerCase().includes(t))
+          ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, `🔑 Costs a ${m.keyItem}`))
+          : null,
         hits.length
           ? h(
               'span',
@@ -596,7 +601,17 @@ function renderStatus() {
   }
 }
 
+// Keys from the game files, the three common ones first.
+function refreshKnownKeys() {
+  const common = ['Bronze Key', 'Silver Key', 'Gold Key'];
+  const names = new Set(game.items.filter((item) => item[2] === 'Key').map((item) => item[0]));
+  for (const m of state.markers.values()) if (m.keyItem) names.add(m.keyItem);
+  const rest = [...names].filter((n) => !common.includes(n)).sort((a, b) => a.localeCompare(b));
+  $('#known-keys').replaceChildren(...[...common.filter((n) => names.has(n) || !game.items.length), ...rest].map((n) => h('option', { value: n })));
+}
+
 function refreshKnownItems() {
+  refreshKnownKeys();
   const names = new Set();
   for (const m of state.markers.values()) for (const l of m.loot || []) names.add(l.item);
   for (const list of Object.values(state.categoryLoot)) for (const l of list) names.add(l.item);
@@ -963,13 +978,14 @@ function renderView(m) {
       spawn === null && fromGame.length && !cat.enemy
         ? h('p', { class: 'muted game-note' }, 'The game files set no spawn roll for this type, so it should always be there.')
         : null,
-      cat.key ? h('p', { class: 'muted game-note' }, `🔑 The locked version opens with the ${cat.key}.`) : null,
+      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, 'Costs a ', h('strong', null, m.keyItem), ' to open.')) : null,
+      cat.key && !m.keyItem ? h('p', { class: 'muted game-note' }, `🔑 The locked version opens with the ${cat.key}.`) : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
       gameLootSection(cat, tokens),
       m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
-      !media.length && !(m.loot || []).length && !m.notes && spawn === null && !fromGame.length
+      !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
     ),
@@ -1133,7 +1149,7 @@ function startNew(categoryId, pos) {
   state.selectedId = null;
   markSelected();
   beginEdit(
-    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, notes: '', loot: [], media: [] },
+    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, keyItem: null, notes: '', loot: [], media: [] },
     true,
   );
 }
@@ -1318,8 +1334,22 @@ function renderEdit() {
     },
   });
 
+  const keyInput = h('input', {
+    type: 'text',
+    list: 'known-keys',
+    value: m.keyItem || '',
+    maxLength: 80,
+    oninput: (e) => {
+      m.keyItem = e.target.value.trim() || null;
+      touch();
+      draftPin.setIcon(pinIcon(m));
+      draftPin.getElement().classList.add('selected', 'editing');
+    },
+  });
+
   const renderShared = () => {
     const cat = categoryOf(m);
+    keyInput.placeholder = cat.key ? `Leave empty if it opens freely. Locked ones take the ${cat.key}` : 'Leave empty if it opens freely';
     const known = cat.spawn !== null && cat.spawn !== undefined;
     spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatChance(cat.spawn)}` : 'Leave empty if unknown';
     if (gameLoot(cat).length) {
@@ -1456,6 +1486,7 @@ function renderEdit() {
         'Spawn chance at this spot (%)',
         spawnInput,
       ),
+      h('label', { class: 'field' }, 'Key it costs to open (optional)', keyInput),
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
           'div',
@@ -1634,6 +1665,7 @@ async function importData(file) {
         categoryId: String(raw.categoryId),
         title: String(raw.title || '').slice(0, 120),
         spawnChance: typeof raw.spawnChance === 'number' ? clamp(raw.spawnChance, 0, 100) : null,
+        keyItem: typeof raw.keyItem === 'string' && raw.keyItem.trim() ? raw.keyItem.trim().slice(0, 80) : null,
         notes: String(raw.notes || ''),
         loot: cleanLoot(Array.isArray(raw.loot) ? raw.loot : []),
         media,
