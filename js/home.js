@@ -115,7 +115,7 @@ export function renderHomePage(root, ctx) {
     id: 'home-search',
     type: 'search',
     value: query,
-    placeholder: 'Search items, quests, vendors, containers…',
+    placeholder: 'Search items, quests, vendors…',
     'aria-label': 'Search the whole site',
     autocomplete: 'off',
     spellcheck: false,
