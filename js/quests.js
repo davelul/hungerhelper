@@ -607,6 +607,56 @@ export function renderQuestsPage(root, ctx) {
 
 /* ----------------------------------------------------------- one quest */
 
+// A small map for a quest: the part of one map that holds the quest's points, each under its number.
+// `lit(point, on)` is called when a number is pointed at, `pick(point)` when it is clicked.
+function miniMap(map, spots, lit, pick) {
+  const span = (list) => [Math.min(...list), Math.max(...list)];
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const [x1, x2] = span(spots.map((p) => p.x));
+  const [y1, y2] = span(spots.map((p) => p.y));
+  const shape = map.width / map.height;
+  const narrow = window.matchMedia('(max-width: 760px)').matches;
+  // Show enough of the map to tell where it is, in a frame between a wide strip and a little wider than square.
+  const pad = 0.1;
+  const widest = narrow ? 1.35 : 2.5;
+  const tallest = narrow ? 1.1 : 2;
+  let ww = Math.min(1, Math.max(narrow ? 0.4 : 0.5, x2 - x1 + pad * 2));
+  let hh = Math.min(1, Math.max(0.2, y2 - y1 + pad * 2));
+  if ((ww * shape) / hh > widest) hh = Math.min(1, (ww * shape) / widest);
+  if ((ww * shape) / hh < tallest) ww = Math.min(1, (hh * tallest) / shape);
+  const x0 = clamp((x1 + x2) / 2 - ww / 2, 0, 1 - ww);
+  const y0 = clamp((y1 + y2) / 2 - hh / 2, 0, 1 - hh);
+  const frame = (ww * shape) / hh;
+  const pct = (v) => `${(v * 100).toFixed(3)}%`;
+  return h(
+    'figure',
+    { class: 'mini-map', style: { 'aspect-ratio': frame.toFixed(4), 'max-width': frame < tallest ? `${Math.round((narrow ? 420 : 520) * frame)}px` : null } },
+    h('img', { src: map.image, alt: `The part of ${map.name} where the markers are`, loading: 'lazy', decoding: 'async', draggable: false, style: { width: pct(1 / ww), left: pct(-x0 / ww), top: pct(-y0 / hh) } }),
+    spots.map((p) => {
+      const pin = h(
+        'button',
+        {
+          type: 'button',
+          class: 'spot-pin',
+          style: { left: pct((p.x - x0) / ww), top: pct((p.y - y0) / hh) },
+          title: p.name,
+          'aria-label': `Marker ${p.no}: ${p.name}`,
+          onclick: () => pick(p),
+          onmouseenter: () => lit(p, true),
+          onmouseleave: () => lit(p, false),
+          onfocus: () => lit(p, true),
+          onblur: () => lit(p, false),
+        },
+        String(p.no),
+      );
+      p.pin = pin;
+      return pin;
+    }),
+    h('figcaption', null, map.name),
+    h('a', { class: 'mini-open', href: `#/${map.id}` }, 'Open this map', icon('next', 14)),
+  );
+}
+
 // ctx adds: canEdit(), onAddMarker(quest), onShowOnMap(quest), openPoint(id), thumb(media item, onOpen), openMedia(list, index)
 export function renderQuestPage(root, id, ctx) {
   const q = questOf(id);
@@ -666,6 +716,30 @@ export function renderQuestPage(root, id, ctx) {
             : null,
         ),
       );
+    };
+
+    // A marker of this quest: its number, its pictures, then what was written on it and the key it takes.
+    const lit = (p, on) => {
+      if (p.pin) p.pin.classList.toggle('lit', on);
+      if (p.row) p.row.classList.toggle('lit', on);
+    };
+    const pick = (p) => {
+      if (!p.row) return;
+      p.row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      p.row.classList.add('flash');
+      setTimeout(() => p.row.classList.remove('flash'), 1400);
+    };
+    const spot = (p) => {
+      p.row = h(
+        'li',
+        { class: 'spot', onmouseenter: () => lit(p, true), onmouseleave: () => lit(p, false) },
+        h('button', { type: 'button', class: 'spot-head', title: 'Open this point on the map', onclick: () => ctx.openPoint(p.id) }, h('span', { class: 'spot-no', 'aria-hidden': 'true' }, String(p.no)), h('span', { class: 'spot-name' }, h('strong', null, p.name), h('small', null, p.where)), icon('next', 16)),
+        p.media.length ? h('div', { class: 'gallery' }, p.media.map((item, i) => ctx.thumb(item, () => ctx.openMedia(p.media, i)))) : null,
+        p.notes ? h('p', { class: 'notes' }, p.notes) : null,
+        p.key ? h('p', { class: 'spot-key' }, h('span', { class: 'spot-key-label' }, p.key.label), p.key.node) : null,
+        !p.media.length && !p.notes && !p.key ? h('p', { class: 'muted spot-empty' }, ctx.canEdit() ? 'No pictures or notes yet. Open the point to add some.' : 'No pictures or notes yet.') : null,
+      );
+      return p.row;
     };
 
     const refs = (list) => h('div', { class: 'refs' }, list.map(([i, count]) => h('span', { class: 'item-ref' }, itemIcon(catalogue.items[i]), h('span', { class: 'qty' }, times(count)), itemLink(catalogue.items[i]))));
@@ -747,19 +821,13 @@ export function renderQuestPage(root, id, ctx) {
           { class: 'quest-sec quest-map' },
           h('h2', null, 'On the map'),
           points.length
-            ? h(
-                'ul',
-                { class: 'quest-points' },
-                points.map((p) =>
-                  h(
-                    'li',
-                    null,
-                    h('button', { type: 'button', class: 'quest-point', onclick: () => ctx.openPoint(p.id) }, p.icon, h('span', null, h('strong', null, p.name), h('small', null, p.where)), icon('next', 16)),
-                    p.notes ? h('p', { class: 'quest-point-notes' }, p.notes) : null,
-                    p.media.length ? h('div', { class: 'gallery' }, p.media.map((item, i) => ctx.thumb(item, () => ctx.openMedia(p.media, i)))) : null,
-                  ),
-                ),
-              )
+            ? ctx
+                .maps()
+                .filter((map) => points.some((p) => p.mapId === map.id))
+                .map((map, n) => {
+                  const spots = points.filter((p) => p.mapId === map.id);
+                  return [h('p', { class: 'muted quest-map-lead' }, `${map.name}: ${spots.length === 1 ? 'one marker' : `${spots.length} markers`}.${n ? '' : ' The numbers on the map are the numbers below.'}`), miniMap(map, spots, lit, pick), h('ol', { class: 'quest-spots' }, spots.map(spot))];
+                })
             : h('p', { class: 'muted' }, 'Nobody has marked where this is yet. A marker can hold screenshots, clips and a note for each place the quest sends you.'),
           ctx.canEdit()
             ? h('button', { type: 'button', class: 'btn', onclick: () => ctx.onAddMarker(q) }, icon('plus', 16), points.length ? 'Add another marker' : 'Add a marker for this quest')

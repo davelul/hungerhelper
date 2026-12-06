@@ -2245,10 +2245,28 @@ function showQuests(id) {
     mapHref: mapHash,
     toast,
     canEdit: () => store.canEdit(),
+    maps: () => state.maps,
+    // A quest's points, numbered in the order they were added, map by map.
     points: (questId) =>
       [...state.markers.values()]
-        .filter((m) => m.quest === questId)
-        .map((m) => ({ id: m.id, mapId: m.mapId, name: markerName(m), where: [mapName(m.mapId), m.mapId === state.mapId ? areaOf(m) : null].filter(Boolean).join(' \u00b7 '), icon: typeIcon(categoryOf(m)), notes: m.notes, media: m.media || [] })),
+        .filter((m) => m.quest === questId && state.maps.some((x) => x.id === m.mapId))
+        .sort((a, b) => state.maps.findIndex((x) => x.id === a.mapId) - state.maps.findIndex((x) => x.id === b.mapId) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || a.id.localeCompare(b.id))
+        .map((m, n) => {
+          const cat = categoryOf(m);
+          const key = m.keyItem ? itemOf(m.keyItem) : null;
+          return {
+            id: m.id,
+            no: n + 1,
+            mapId: m.mapId,
+            x: m.x,
+            y: m.y,
+            name: markerName(m),
+            where: [cat.name !== markerName(m) ? cat.name : null, mapName(m.mapId)].filter(Boolean).join(' \u00b7 '),
+            notes: m.notes,
+            media: m.media || [],
+            key: m.keyItem ? { label: cat.locked ? 'Opens with' : 'Costs', node: h('span', { class: 'fact-key' }, key ? itemIcon(key) : icon('key', 16), itemLink(key, m.keyItem)) } : null,
+          };
+        }),
     thumb: mediaThumb,
     openMedia: openLightbox,
     openPoint: (markerId) => {
