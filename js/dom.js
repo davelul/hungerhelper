@@ -73,16 +73,11 @@ export function icon(name, size = 18) {
   return svg;
 }
 
-// A small bar for a chance, on one plain scale everywhere: the hairline runs from 0 to 100%.
-export function meter(chance) {
+// A bar for a chance in a ranked list: its length is the chance compared with the best of the list.
+// There is no track behind it, so a full bar says "the best here", never "certain".
+export function meter(chance, best) {
   const el = document.createElement('span');
   el.className = 'meter';
-  el.style.setProperty('--p', `${Math.max(1.5, Math.min(100, chance)).toFixed(1)}%`);
-  el.title = 'The line runs from 0 to 100%';
+  el.style.setProperty('--p', `${Math.max(1.5, Math.min(100, (chance / Math.max(best, 0.0001)) * 100)).toFixed(1)}%`);
   return el;
-}
-
-// The two ends of that scale, set above a column of bars.
-export function axis() {
-  return h('span', { class: 'meter-axis', 'aria-hidden': 'true' }, h('span', null, '0'), h('span', null, '100%'));
 }

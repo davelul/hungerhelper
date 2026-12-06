@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids, icon, meter, axis } from './dom.js';
+import { $, h, setKids, icon, meter } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -526,7 +526,7 @@ function renderFilters() {
           }),
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
-          h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
+          (counts.get(cat.id) || 0) > 1 ? h('span', { class: 'filter-count' }, `\u00d7${counts.get(cat.id)}`) : null,
           h('span', { class: 'filter-act', title: state.hidden.has(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(state.hidden.has(cat.id) ? 'eye-off' : 'eye', 15)),
         ),
       ),
@@ -590,7 +590,7 @@ function renderResults() {
         h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
-      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
     );
   });
 
@@ -613,7 +613,7 @@ function renderResults() {
         h('span', { class: 'result-title' }, cat.name),
         h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
-      h('span', { class: 'result-chance' }, meter(hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
+      h('span', { class: 'result-chance' }, h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
     ),
   );
 
@@ -647,12 +647,12 @@ function renderResults() {
   box.hidden = false;
   setKids(
     box,
-    h('h2', { class: 'list-head' }, h('span', null, here.length === 1 ? '1 match here' : `${here.length} matches here`), here.some((x) => x.hits[0] && x.hits[0].chance != null) ? axis() : null),
+    itemRows.length ? h('h2', { title: 'Open an item to see where it drops and what it is used for' }, itemRows.length === 1 ? 'Item' : 'Items') : null,
+    itemRows,
+    h('h2', { class: 'list-head' }, h('span', null, here.length === 1 ? '1 match on this map' : `${here.length} matches on this map`), here.some((x) => x.hits[0] && x.hits[0].chance != null) ? h('span', null, 'Chance') : null),
     ...rows,
     others.length ? h('p', { class: 'elsewhere' }, 'Also found: ', others) : null,
-    itemRows.length ? h('h2', { title: 'Open an item to see where it drops and what it is used for' }, 'Items') : null,
-    itemRows,
-    types.length ? h('h2', { class: 'list-head', title: 'Chance of at least one each time you open or loot it, from the game files' }, h('span', null, typesHeading(types.length)), axis()) : null,
+    types.length ? h('h2', { class: 'list-head', title: 'Chance of at least one each time you open or loot it, from the game files' }, h('span', null, typesHeading(types.length)), h('span', null, 'Chance')) : null,
     typeRows,
     types.length > 8
       ? h(
@@ -1000,6 +1000,44 @@ function openPointMenu(m, anchor) {
   menu.querySelector('button').focus({ preventScroll: true });
 }
 
+// On a phone the map is chosen from the top bar.
+function openMapMenu(anchor) {
+  closeContextMenu();
+  const menu = $('#context-menu');
+  menu.replaceChildren(
+    h(
+      'div',
+      { class: 'menu-list' },
+      state.maps.map((def) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': String(def.id === state.mapId),
+            class: def.id === state.mapId ? 'current' : '',
+            onclick: () => {
+              closeContextMenu();
+              if (def.id === state.mapId) return;
+              if (state.edit && !cancelEdit()) return;
+              closeDrawer();
+              showMap(def.id);
+              writeHash();
+            },
+          },
+          icon(def.id === state.mapId ? 'check' : 'pin', 16),
+          def.name,
+        ),
+      ),
+    ),
+  );
+  menu.hidden = false;
+  const at = anchor.getBoundingClientRect();
+  const size = menu.getBoundingClientRect();
+  menu.style.left = `${clamp(at.left + at.width / 2 - size.width / 2, 8, window.innerWidth - size.width - 8)}px`;
+  menu.style.top = `${at.bottom + 6}px`;
+}
+
 // A spawn point lists its enemies as tabs: one drop table at a time.
 function spawnSections(enemies, tokens) {
   if (!enemies.length) {
@@ -1053,7 +1091,7 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          l.chance !== null && l.chance !== undefined ? meter(l.chance) : null,
+          l.chance !== null && l.chance !== undefined ? meter(l.chance, sorted[0].chance ?? 100) : null,
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
@@ -2206,7 +2244,13 @@ function initGlobalEvents() {
   $('#sidebar-toggle').addEventListener('click', toggleSidebar);
   $('#sidebar-close').addEventListener('click', closeSidebar);
   $('#scrim').addEventListener('click', closeSidebar);
-  $('#topbar-title').addEventListener('click', toggleSidebar);
+  let mapMenuWasOpen = false;
+  $('#topbar-title').addEventListener('pointerdown', () => {
+    mapMenuWasOpen = !$('#context-menu').hidden;
+  });
+  $('#topbar-title').addEventListener('click', (e) => {
+    if (!mapMenuWasOpen) openMapMenu(e.currentTarget);
+  });
   $('#legend-btn').addEventListener('click', () => openSidebar(true));
   $('#topbar-search').addEventListener('click', () => {
     openSidebar();

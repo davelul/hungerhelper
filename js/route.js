@@ -304,6 +304,22 @@ function itemLine(entry) {
   );
 }
 
+const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'];
+
+// The route in one sentence, on the same paper plate that names a point.
+function itinerary(plan, stops) {
+  const found = plan.items.filter((x) => x.stops);
+  const all = found.reduce((p, x) => p * (Math.min(x.chance, 100) / 100), 1) * 100;
+  const count = stops.length < NUMBERS.length ? NUMBERS[stops.length] : String(stops.length);
+  return h(
+    'div',
+    { class: 'route-card' },
+    h('p', { class: 'route-card-kind' }, 'Itinerary'),
+    h('p', { class: 'route-card-title' }, `${count} ${stops.length === 1 ? 'stop' : 'stops'}`, plan.end ? [', out by ', h('em', null, ctx.markerName(plan.end.m))] : null),
+    found.length > 1 ? h('p', { class: 'route-card-note' }, `${found.length === plan.items.length ? (found.length === 2 ? 'Both' : `All ${found.length}`) : `${found.length} of ${plan.items.length}`} items in one run: `, h('strong', null, ctx.formatChance(all))) : null,
+  );
+}
+
 function render() {
   const box = $('#route');
   box.hidden = !route.open;
@@ -363,7 +379,7 @@ function render() {
       : null,
     route.wanted.length
       ? [
-          h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('Best', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
+          h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('1', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
           h(
             'div',
             { class: 'route-option' },
@@ -414,7 +430,7 @@ function render() {
       : null,
     stops.length
       ? [
-          h('h3', { class: 'route-sum' }, h('span', null, stops.length === 1 ? '1 stop' : `${stops.length} stops`), plan.end ? h('span', null, `ends at ${ctx.markerName(plan.end.m)}`) : null),
+          itinerary(plan, stops),
           h(
             'ol',
             { class: 'route-stops' },

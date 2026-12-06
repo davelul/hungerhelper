@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids, icon, meter, axis } from './dom.js';
+import { h, setKids, icon, meter } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -234,7 +234,7 @@ export function renderItemPage(root, id, ctx) {
   const keyPoints = ctx.keyPoints(item);
 
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance, drops[0].chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -242,14 +242,14 @@ export function renderItemPage(root, id, ctx) {
     drops.length
       ? h(
           'div',
-          { class: 'sub' },
-          h('h3', { class: 'list-head' }, h('span', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`), axis()),
+          { class: 'sub wide' },
+          h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The bar compares each with the best source.'),
           shortList(dropRows, 12, 'drops'),
-          h('p', { class: 'muted list-foot' }, 'Chance of at least one each time you open or loot it.'),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
-    u.madeBy.length ? h('div', { class: 'sub' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
+    u.madeBy.length ? h('div', { class: 'sub wide' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
     u.vendors.length ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('p', null, u.vendors.map((v) => (v.role ? `${v.n} (${v.role})` : v.n)).join(', '))) : null,
     u.questReward.length
       ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, h('strong', null, q.n), ` (${q.npc}${q.m ? ', monthly' : ''})`))))
@@ -263,9 +263,9 @@ export function renderItemPage(root, id, ctx) {
     'What it is used for',
     null,
     u.usedIn.length
-      ? h('div', { class: 'sub' }, h('h3', null, u.usedIn.length === 1 ? 'Ingredient in 1 recipe' : `Ingredient in ${u.usedIn.length} recipes`), h('ul', { class: 'cards' }, u.usedIn.map(({ r }) => recipeCard(r, item.ix))))
+      ? h('div', { class: 'sub wide' }, h('h3', null, u.usedIn.length === 1 ? 'Ingredient in 1 recipe' : `Ingredient in ${u.usedIn.length} recipes`), h('ul', { class: 'cards' }, u.usedIn.map(({ r }) => recipeCard(r, item.ix))))
       : null,
-    u.teaches.length ? h('div', { class: 'sub' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
+    u.teaches.length ? h('div', { class: 'sub wide' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
     u.unlocks.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocks'), h('div', { class: 'refs' }, u.unlocks.map((i) => ref(i)))) : null,
     u.questNeed.length
       ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t, h('small', null, ` ${questName(q)}`)))))
@@ -300,39 +300,35 @@ export function renderItemPage(root, id, ctx) {
       h(
         'div',
         { class: 'page-head' },
+        // The name plate: the paper cartouche that names a point on the map, here with the item's figures beside it.
         h(
           'div',
-          { class: 'page-main' },
-          // The name plate: the same paper cartouche that names a point on the map.
+          { class: 'page-plate' },
           h(
             'div',
-            { class: 'page-plate' },
+            { class: 'plate-main' },
             itemIcon(item, 'huge'),
             h(
               'div',
               { class: 'page-titles' },
               h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
-              h('h1', null, item.n),
+              h('h1', { class: item.n.length > 22 ? 'long' : item.n.length > 12 ? 'mid' : '' }, item.n),
               item.d ? h('p', { class: 'page-desc' }, item.d) : null,
             ),
+            drops.length
+              ? h(
+                  'div',
+                  { class: 'page-actions' },
+                  h('button', { type: 'button', class: 'btn ink', onclick: () => ctx.onShowOnMap(item) }, icon('pin', 16), 'Show on the map'),
+                  h('button', { type: 'button', class: 'btn on-paper', onclick: () => ctx.onPlan(item) }, icon('route', 16), 'Add to a route'),
+                )
+              : null,
           ),
-        ),
-        // Under the plate, on the same two columns as the sections below: the figures, then what to do with them.
-        h(
-          'div',
-          { class: 'page-strip' },
-          heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : h('span'),
-          drops.length
-            ? h(
-                'div',
-                { class: 'page-actions' },
-                h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.onShowOnMap(item) }, icon('pin', 16), 'Show on the map'),
-                h('button', { type: 'button', class: 'btn', onclick: () => ctx.onPlan(item) }, icon('route', 16), 'Add to a route'),
-              )
-            : null,
+          heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
         ),
       ),
-      h('div', { class: `page-cols${find && used ? '' : ' single'}` }, find, used),
+      find,
+      used,
       !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,
       !find && used ? h('p', { class: 'muted' }, 'The game files list no container, enemy or recipe that gives this item.') : null,
       find && !used ? h('p', { class: 'muted' }, 'The game files list no recipe, quest or lock that uses this item.') : null,
