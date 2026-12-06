@@ -3,7 +3,7 @@ import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
 import { $, h, setKids, icon } from './dom.js';
-import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
+import { route, initRoute, refreshRoute, routeStep, routeTagSide, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
 /* -------------------------------------------------------------- helpers */
@@ -108,7 +108,7 @@ const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name
 const typeIcon = (cat, size = '') =>
   h(
     'span',
-    { class: `filter-icon ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    { class: `filter-icon ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
     cat.img ? h('span', { class: 'type-pic' }, picture(cat.img)) : cat.icon,
   );
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
@@ -309,7 +309,7 @@ function fitMap(animate, whole = false) {
   const size = map.getSize();
   const scale = map.getZoomScale(zoom, 0);
   const tall = mapSize.h * scale > size.y + 1;
-  const center = tall && window.innerWidth > 760 ? L.latLng(-(size.y / 2) / scale, mapSize.w / 2) : mapBounds.getCenter();
+  const center = tall && window.innerWidth > 760 ? L.latLng(-(size.y / 2 + 14) / scale, mapSize.w / 2) : mapBounds.getCenter();
   map.setView(center, zoom, { animate });
 }
 
@@ -381,7 +381,7 @@ function pinIcon(m) {
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
     m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
     enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
-    step ? h('span', { class: 'pin-step' }, String(step), step === '1' && !route.start ? h('small', null, 'Start') : null) : null,
+    step ? h('span', { class: `pin-step at-${routeTagSide(m.id)}` }, String(step), step === '1' && !route.start ? h('small', null, 'Start') : null) : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
 }
@@ -544,6 +544,7 @@ function renderFilters() {
     head,
     groups,
     used.size ? null : h('p', { class: 'muted' }, 'No points yet. Right-click the map to add the first one.'),
+    [...used].some((id) => (state.categories.get(id) || {}).size) ? h('p', { class: 'legend-note' }, 'A smaller or larger pin is the small or large kind of the same container.') : null,
   );
   $('#filters').classList.toggle('dimmed', Boolean(state.query.trim()));
 }
@@ -629,6 +630,7 @@ function renderResults() {
       { class: 'result', href: `#/item/${encodeURIComponent(item.id)}`, 'data-item': item.id },
       itemIcon(item),
       h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, item.n), h('span', { class: 'result-sub' }, [game.rarities[item.r], item.t].filter(Boolean).join(' \u00b7 '))),
+      h('span', { class: 'result-go' }, icon('next', 15)),
     ),
   );
 
@@ -1188,6 +1190,7 @@ function gameLootSection(cat, tokens) {
         h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `Drops from every ${cat.name}` : `Loot in every ${cat.name}`),
         h('span', { class: 'loot-total' }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'}`),
       ),
+      h('p', { class: 'muted table-note', title: `Read from the game files, ${gameDate()}` }, `Chance of at least one ${cat.enemy ? 'per kill' : 'each time it is opened'}, from the game files.`),
       t.rows.length > short
         ? h('input', {
             type: 'search',
@@ -1203,7 +1206,6 @@ function gameLootSection(cat, tokens) {
       h('div', { class: 'tier-cols', 'aria-hidden': 'true' }, h('span', null, 'Chance'), h('span', null, 'Item')),
       list,
       more,
-      h('p', { class: 'muted table-foot' }, `Chance of at least one ${cat.enemy ? 'per kill' : 'each time it is opened'}. Game files, ${gameDate()}.`),
     );
   }
 }
@@ -2184,6 +2186,11 @@ function onStoreEvent(event) {
 
 function initGlobalEvents() {
   const search = $('#search');
+  $('#search-clear').addEventListener('click', () => {
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    search.focus();
+  });
   search.addEventListener('input', () => {
     state.query = search.value;
     renderResults();

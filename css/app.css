@@ -32,8 +32,8 @@
   --raised: #1c1a17;
   --hover: rgba(236, 229, 214, 0.055);
   --press: rgba(236, 229, 214, 0.09);
-  --line: rgba(236, 229, 214, 0.085);
-  --line-strong: rgba(236, 229, 214, 0.16);
+  --line: rgba(236, 229, 214, 0.13);
+  --line-strong: rgba(236, 229, 214, 0.24);
   --field: rgba(236, 229, 214, 0.3);
   --text: #ece5d6;
   --text-2: #c2baaa;
@@ -342,6 +342,42 @@ input[type='search']::-webkit-search-cancel-button {
   text-align: center;
   color: var(--muted);
   pointer-events: none;
+}
+
+#search-clear {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--r);
+  color: var(--muted);
+}
+
+#search-clear:hover {
+  background: var(--press);
+  color: var(--text);
+}
+
+.search input:placeholder-shown ~ #search-clear {
+  display: none;
+}
+
+.result-go {
+  flex: none;
+  align-self: center;
+  color: var(--faint);
+  transition: color 0.12s, transform 0.12s;
+}
+
+.result:hover .result-go {
+  color: var(--accent);
+  transform: translateX(2px);
 }
 
 .search input:focus ~ kbd,
@@ -675,6 +711,26 @@ a.result {
   flex: none;
   min-width: 16px;
   text-align: right;
+}
+
+/* small and large kinds of one container: the same three sizes as on the map, on one centre line */
+#filters .filter-icon {
+  margin: 0 2px;
+}
+
+#filters .filter-icon.sz-s {
+  transform: scale(0.76);
+}
+
+#filters .filter-icon.sz-l {
+  transform: scale(1.14);
+}
+
+.legend-note {
+  padding: 18px 10px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 .filter-act {
@@ -1229,7 +1285,7 @@ a.result {
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
   padding: 14px;
-  background: var(--raised);
+  background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
@@ -1361,9 +1417,8 @@ a.result {
 }
 
 .menu-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px 4px;
+  columns: 2;
+  column-gap: 4px;
   margin: 0 -6px;
 }
 
@@ -1371,7 +1426,9 @@ a.result {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   padding: 5px 6px;
+  break-inside: avoid;
   text-align: left;
   background: none;
   border: 0;
@@ -1425,7 +1482,7 @@ a.result {
   align-items: center;
   gap: 16px;
   min-height: 96px;
-  margin: 20px 20px 0;
+  margin: 20px 22px 0;
   padding: 18px 12px 18px 20px;
   background: var(--paper);
   border-radius: 3px;
@@ -1762,8 +1819,8 @@ a.result {
   color: var(--accent);
 }
 
-.table-foot {
-  margin-top: 12px;
+.table-note {
+  margin: -2px 0 12px;
   font-size: 13px;
 }
 
@@ -1986,7 +2043,7 @@ dialog input {
 
 .field select option,
 .field select optgroup {
-  background: var(--raised);
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -2208,7 +2265,7 @@ dialog input:focus {
 dialog {
   width: min(400px, calc(100% - 32px));
   padding: 28px;
-  background: var(--raised);
+  background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
@@ -2311,7 +2368,7 @@ dialog label {
 }
 
 .item-icon.none {
-  background: var(--raised);
+  background: var(--bg);
 }
 
 .item-icon.mid {
@@ -2404,7 +2461,7 @@ dialog label {
   width: max-content;
   max-width: min(380px, calc(100vw - 16px));
   padding: 14px;
-  background: var(--raised);
+  background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
@@ -2529,7 +2586,7 @@ dialog label {
   left: 0;
   z-index: 1;
   padding: 6px;
-  background: var(--raised);
+  background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
@@ -2724,7 +2781,7 @@ dialog label {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0 72px;
   align-items: start;
-  margin-bottom: 44px;
+  margin-bottom: 26px;
 }
 
 .page-block > h2,
@@ -2800,8 +2857,8 @@ dialog label {
 /* a recipe as one ruled row: what it makes, what it needs, where it is learned */
 .sub.wide .card {
   display: grid;
-  grid-template-columns: 270px minmax(0, 1fr) 310px;
-  gap: 0 36px;
+  grid-template-columns: 250px minmax(0, 1fr) 250px;
+  gap: 0 32px;
   align-items: start;
 }
 
@@ -2904,6 +2961,24 @@ dialog label {
   gap: 7px 16px;
 }
 
+.refs.needs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 20px;
+}
+
+.qty {
+  flex: none;
+  min-width: 27px;
+  text-align: right;
+  color: var(--text-2);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.item-ref.self .qty {
+  color: inherit;
+}
+
 .item-ref {
   display: inline-flex;
   align-items: center;
@@ -2988,7 +3063,7 @@ body.route-open #filters {
 .route-suggest {
   margin-top: 6px;
   padding: 5px;
-  background: var(--raised);
+  background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
 }
@@ -3057,8 +3132,8 @@ body.route-open #filters {
 
 .route-card {
   position: relative;
-  margin-top: 18px !important;
-  padding: 15px 18px 16px;
+  margin-top: 16px !important;
+  padding: 13px 17px 13px;
   background: var(--paper);
   border-radius: 2px;
   color: var(--paper-ink);
@@ -3083,14 +3158,14 @@ body.route-open #filters {
 }
 
 .route-card-title {
-  margin-top: 5px;
-  font: 400 24px/1.1 var(--serif);
+  font: 400 23px/1.1 var(--serif);
   text-wrap: balance;
 }
 
 .route-card-note {
-  margin-top: 7px;
-  font-size: 13px !important;
+  margin-top: 5px;
+  font-size: 12.5px !important;
+  line-height: 1.4;
   color: var(--paper-muted);
 }
 
@@ -3152,6 +3227,53 @@ body.route-open #filters {
   align-items: center;
   gap: 9px;
   cursor: pointer;
+}
+
+.route-opts summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.route-opts summary::-webkit-details-marker {
+  display: none;
+}
+
+.route-opts summary span {
+  font: 500 11.5px/1.25 var(--body);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.route-opts summary small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.route-opts summary .ico {
+  flex: none;
+  align-self: center;
+  transition: transform 0.15s;
+}
+
+.route-opts[open] summary .ico {
+  transform: rotate(180deg);
+}
+
+.route-opts summary:hover {
+  color: var(--text);
+}
+
+.route-opts .route-option {
+  margin-top: 10px;
 }
 
 .route-item-text .item-link {
@@ -3248,8 +3370,6 @@ body.route-open #filters {
 
 .pin-step {
   position: absolute;
-  right: -13px;
-  top: -13px;
   min-width: 22px;
   height: 22px;
   font-size: 13.5px;
@@ -3267,11 +3387,27 @@ body.route-open #filters {
 .pin-step:has(small) {
   display: inline-flex;
   align-items: center;
-  right: auto;
-  left: 50%;
-  top: -27px;
   padding: 0 6px;
-  transform: translateX(-50%);
+}
+
+.pin-step.at-ne {
+  left: 31px;
+  bottom: 31px;
+}
+
+.pin-step.at-nw {
+  right: 31px;
+  bottom: 31px;
+}
+
+.pin-step.at-se {
+  left: 31px;
+  top: 31px;
+}
+
+.pin-step.at-sw {
+  right: 31px;
+  top: 31px;
 }
 
 .route-start-wrap {
@@ -3304,8 +3440,8 @@ body.route-open #filters {
 }
 
 .route-arrow {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   background: #a5281b;
   clip-path: polygon(22% 14%, 90% 50%, 22% 86%, 38% 50%);
 }
@@ -3510,7 +3646,7 @@ body.route-open #filters {
   .drawer-head {
     gap: 12px;
     min-height: 0;
-    margin: 8px 12px 0;
+    margin: 8px 16px 0;
     padding: 10px 6px 10px 14px;
   }
 

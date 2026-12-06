@@ -26,6 +26,36 @@ export function routeStep(id) {
   return route.plan.labels.get(id) || 0;
 }
 
+// Which corner of its pin a stop's tag takes: the one farthest from the legs that meet there.
+export function routeTagSide(id) {
+  return (active() && route.plan.sides.get(id)) || 'ne';
+}
+
+function tagSides(nodes) {
+  const corners = { ne: [1, -1], nw: [-1, -1], sw: [-1, 1], se: [1, 1] };
+  const sides = new Map();
+  nodes.forEach((p, n) => {
+    const legs = [nodes[n - 1], nodes[n + 1]].filter(Boolean).map((q) => {
+      const dx = q.px - p.px;
+      const dy = q.py - p.py;
+      const len = Math.hypot(dx, dy) || 1;
+      return [dx / len, dy / len];
+    });
+    let best = 'ne';
+    let bestScore = Infinity;
+    for (const [side, [cx, cy]] of Object.entries(corners)) {
+      // the closest a leg comes to this corner; the key badge lives bottom right, so that corner is a last resort
+      const score = Math.max(-1, ...legs.map(([dx, dy]) => (dx * cx + dy * cy) / Math.SQRT2)) + (side === 'se' ? 0.25 : 0);
+      if (score < bestScore - 0.001) {
+        bestScore = score;
+        best = side;
+      }
+    }
+    if (p.id !== 'start') sides.set(p.id, best);
+  });
+  return sides;
+}
+
 export const routeShowsAllPins = () => active();
 
 /* -------------------------------------------------------------- planning */
@@ -162,6 +192,7 @@ export function planRoute({ wanted, points, chanceAt, perItem, start, exits }) {
   }
   const labels = new Map(seq.map((p, n) => [p.id, String(n + 1)]));
   if (end && !labels.has(end.id)) labels.set(end.id, 'Exit');
+  const sides = tagSides([...(start ? [start] : []), ...seq, ...(end ? [end] : [])]);
   for (const entry of items) {
     const i = wanted.indexOf(entry.item);
     let miss = 1;
@@ -179,6 +210,7 @@ export function planRoute({ wanted, points, chanceAt, perItem, start, exits }) {
     end,
     items,
     labels,
+    sides,
   };
 }
 
@@ -198,14 +230,14 @@ function draw() {
   const line = [...(route.start ? [at(route.start)] : []), ...route.plan.stops.map((s) => at(s.m)), ...(route.plan.end ? [at(route.plan.end.m)] : [])];
   if (line.length > 1) {
     // An itinerary in red ink, the one colour the engraving does not use, on a pale casing.
-    L.polyline(line, { color: '#f4eee0', weight: 8, opacity: 0.92, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
-    L.polyline(line, { color: '#a5281b', weight: 3.5, opacity: 1, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
+    L.polyline(line, { color: '#f4eee0', weight: 6.5, opacity: 0.9, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
+    L.polyline(line, { color: '#a5281b', weight: 2.5, opacity: 1, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
     for (let i = 0; i + 1 < line.length; i += 1) {
       const a = line[i];
       const b = line[i + 1];
       const deg = (Math.atan2(-(b.lat - a.lat), b.lng - a.lng) * 180) / Math.PI;
       const mid = L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
-      L.marker(mid, { icon: L.divIcon({ className: 'route-arrow-wrap', html: h('div', { class: 'route-arrow', style: { transform: `rotate(${deg.toFixed(1)}deg)` } }), iconSize: [24, 24], iconAnchor: [12, 12] }), interactive: false, keyboard: false }).addTo(layer);
+      L.marker(mid, { icon: L.divIcon({ className: 'route-arrow-wrap', html: h('div', { class: 'route-arrow', style: { transform: `rotate(${deg.toFixed(1)}deg)` } }), iconSize: [20, 20], iconAnchor: [10, 10] }), interactive: false, keyboard: false }).addTo(layer);
     }
   }
 }
@@ -314,9 +346,8 @@ function itinerary(plan, stops) {
   return h(
     'div',
     { class: 'route-card' },
-    h('p', { class: 'route-card-kind' }, 'Itinerary'),
     h('p', { class: 'route-card-title' }, `${count} ${stops.length === 1 ? 'stop' : 'stops'}`, plan.end ? [', out by ', h('em', null, ctx.markerName(plan.end.m))] : null),
-    found.length > 1 ? h('p', { class: 'route-card-note' }, `${found.length === plan.items.length ? (found.length === 2 ? 'Both' : `All ${found.length}`) : `${found.length} of ${plan.items.length}`} items in one run: `, h('strong', null, ctx.formatChance(all))) : null,
+    h('p', { class: 'route-card-note' }, 'Straight lines between stops.', found.length > 1 ? [` ${found.length === plan.items.length ? (found.length === 2 ? 'Both' : `All ${found.length}`) : `${found.length} of ${plan.items.length}`} items in one run: `, h('strong', null, ctx.formatChance(all))] : null),
   );
 }
 
@@ -379,52 +410,63 @@ function render() {
       : null,
     route.wanted.length
       ? [
-          h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('1', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
           h(
-            'div',
-            { class: 'route-option' },
-            hasExit
-              ? h(
-                  'label',
-                  { class: 'route-check' },
-                  h('input', {
-                    type: 'checkbox',
-                    checked: route.endAtExit,
-                    onchange: (e) => {
-                      route.endAtExit = e.target.checked;
-                      save();
-                      refreshRoute();
+            'details',
+            {
+              class: 'route-opts',
+              open: route.optsOpen || !stops.length,
+              ontoggle: (e) => {
+                route.optsOpen = e.target.open;
+              },
+            },
+            h('summary', null, h('span', null, 'Options'), h('small', null, [route.perItem ? `${route.perItem} per item` : 'every spot', route.start ? 'own start' : null, hasExit && route.endAtExit ? 'to extraction' : null].filter(Boolean).join(' \u00b7 ')), icon('down', 14)),
+            h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('1', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
+            h(
+              'div',
+              { class: 'route-option' },
+              hasExit
+                ? h(
+                    'label',
+                    { class: 'route-check' },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: route.endAtExit,
+                      onchange: (e) => {
+                        route.endAtExit = e.target.checked;
+                        save();
+                        refreshRoute();
+                      },
+                    }),
+                    h('span', null, 'End at an extraction'),
+                  )
+                : h('span', null, route.picking ? 'Click the map' : route.start ? 'Start is set' : 'Start anywhere'),
+              route.start || route.picking
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'link-btn',
+                      onclick: () => {
+                        route.start = null;
+                        route.picking = false;
+                        refreshRoute();
+                      },
                     },
-                  }),
-                  h('span', null, 'End at an extraction'),
-                )
-              : h('span', null, route.picking ? 'Click the map' : route.start ? 'Start is set' : 'Start anywhere'),
-            route.start || route.picking
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'link-btn',
-                    onclick: () => {
-                      route.start = null;
-                      route.picking = false;
-                      refreshRoute();
+                    route.picking ? 'Cancel: click the map' : 'Clear my start',
+                  )
+                : h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'link-btn',
+                      onclick: () => {
+                        route.picking = true;
+                        render();
+                      },
                     },
-                  },
-                  route.picking ? 'Cancel: click the map' : 'Clear my start',
-                )
-              : h(
-                  'button',
-                  {
-                    type: 'button',
-                    class: 'link-btn',
-                    onclick: () => {
-                      route.picking = true;
-                      render();
-                    },
-                  },
-                  'Set my start',
-                ),
+                    'Set my start',
+                  ),
+            ),
           ),
         ]
       : null,

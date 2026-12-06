@@ -134,7 +134,7 @@ export function initItemTips() {
 // One item with its picture, as a link.
 function ref(i, count) {
   const item = catalogue.items[i];
-  return h('span', { class: 'item-ref' }, itemIcon(item), h('span', null, count ? `${times(count)} ` : '', itemLink(item)));
+  return h('span', { class: 'item-ref' }, itemIcon(item), count ? h('span', { class: 'qty' }, times(count)) : null, itemLink(item));
 }
 
 const skillLine = (r) => `${r.p.join(', ') || 'Any profession'} · skill ${r.l || 0} (${RANKS[Math.min(4, Math.floor((r.l || 0) / 75))]})`;
@@ -149,7 +149,7 @@ function recipeCard(r, self) {
       'div',
       { class: 'card-line' },
       h('span', { class: 'card-label' }, 'Needs'),
-      h('span', { class: 'refs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', null, `${times(c)} ${catalogue.items[i].n}`)) : ref(i, c))) : 'Nothing listed in the game files'),
+      h('span', { class: 'refs needs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', { class: 'qty' }, times(c)), h('span', null, catalogue.items[i].n)) : ref(i, c))) : 'Nothing listed in the game files'),
     ),
     r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Recipe'), h('span', { class: 'refs' }, ref(r.by))) : null,
   );
