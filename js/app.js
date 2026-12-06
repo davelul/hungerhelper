@@ -3,7 +3,8 @@ import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
 import { $, h, setKids } from './dom.js';
-import { loadItems, itemOf, itemIcon, itemLink, initItemTips, renderItemPage, searchItems } from './items.js';
+import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
+import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
 /* -------------------------------------------------------------- helpers */
 
@@ -79,10 +80,17 @@ const drawer = $('#drawer');
 const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '❔', color: '#bbbbbb' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
 const markerName = (m) => m.title || categoryOf(m).name;
-const typeImage = (cat) => (cat.img ? h('img', { src: `icons/${cat.img}.webp`, alt: '', decoding: 'async' }) : null);
+const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name}.webp`, alt: '', decoding: 'async' });
+// A chest type can carry a small badge that tells what is inside, since the game has one chest look for many contents.
+const typeBadge = (cat) => (cat.badge ? h('span', { class: 'type-badge', style: { 'background-image': `url("icons/${cat.badge}.webp")` } }) : null);
 // The round badge of a type: the game's picture when there is one, otherwise the emoji.
 const typeIcon = (cat, size = '') =>
-  h('span', { class: `filter-icon${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } }, typeImage(cat) || cat.icon);
+  h(
+    'span',
+    { class: `filter-icon${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    cat.img ? h('span', { class: 'type-pic' }, picture(cat.img)) : cat.icon,
+    typeBadge(cat),
+  );
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
 const fromLatLng = (ll) => ({
   x: clamp(ll.lng / mapSize.w, 0, 1),
@@ -191,8 +199,13 @@ function matchMarker(m, tokens) {
 function visibleMarkers() {
   const tokens = tokensOf(state.query);
   const out = [];
+  const all = routeShowsAllPins();
   for (const m of state.markers.values()) {
     if (m.mapId !== state.mapId) continue;
+    if (all) {
+      out.push(m);
+      continue;
+    }
     const editing = state.edit && state.edit.marker.id === m.id;
     if (!editing) {
       if (tokens.length) {
@@ -222,8 +235,9 @@ function initMap() {
 
   map.on('zoom', updatePinScale);
   map.on('resize', updateZoomLimits);
-  map.on('click', () => {
+  map.on('click', (e) => {
     closeContextMenu();
+    if (routeMapClick(fromLatLng(e.latlng))) return;
     document.body.classList.remove('sidebar-open');
     if (!state.edit && state.selectedId) closeDrawer();
   });
@@ -273,15 +287,44 @@ function showMap(id) {
   renderResults();
   syncPins();
   renderHint();
+  route.start = null;
+  refreshRoute();
+}
+
+// How likely a point is to give an item: its spawn chance times the best loot chance noted or read from the game.
+function chanceAt(m, item) {
+  const name = item.n.toLowerCase();
+  let best = null;
+  for (const l of [...(m.loot || []), ...(state.categoryLoot[m.categoryId] || [])]) {
+    if (l.item.toLowerCase() === name) best = Math.max(best ?? 0, l.chance ?? 100);
+  }
+  const row = gameItems(categoryOf(m)).rows.find((r) => r.id === item.id);
+  if (row) best = Math.max(best ?? 0, row.chance);
+  if (best === null) return 0;
+  const spawn = spawnOf(m);
+  const there = spawn === null ? 100 : Array.isArray(spawn) ? (spawn[0] + spawn[1]) / 2 : spawn;
+  return (best * there) / 100;
+}
+
+function redrawPins() {
+  for (const pin of pins.values()) pin.remove();
+  pins.clear();
+  syncPins();
 }
 
 function pinIcon(m) {
   const cat = categoryOf(m);
+  const key = m.keyItem ? itemOf(m.keyItem) : null;
+  // A locked door shows the key it needs as its picture.
+  const img = cat.locked && key && key.i ? key.i : cat.img;
+  const step = routeStep(m.id);
   const el = h(
     'div',
-    { class: `pin${m.media && m.media.length ? ' has-media' : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
-    h('span', { class: 'pin-icon' }, typeImage(cat) || cat.icon),
-    m.keyItem ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, '🔑') : null,
+    { class: `pin${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon),
+    typeBadge(cat),
+    m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, '🔑') : null,
+    step ? h('span', { class: 'pin-step' }, String(step)) : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
 }
@@ -618,7 +661,7 @@ function renderStatus() {
 // Keys from the game files, the three common ones first.
 function refreshKnownKeys() {
   const common = ['Bronze Key', 'Silver Key', 'Gold Key'];
-  const names = new Set(game.items.filter((item) => item[2] === 'Key').map((item) => item[0]));
+  const names = new Set([...game.items.filter((item) => item[2] === 'Key').map((item) => item[0]), ...itemsOfType('Key').map((k) => k.n)]);
   for (const m of state.markers.values()) if (m.keyItem) names.add(m.keyItem);
   const rest = [...names].filter((n) => !common.includes(n)).sort((a, b) => a.localeCompare(b));
   $('#known-keys').replaceChildren(...[...common.filter((n) => names.has(n) || !game.items.length), ...rest].map((n) => h('option', { value: n })));
@@ -1001,8 +1044,9 @@ function renderView(m) {
       spawn === null && fromGame.length && !cat.enemy
         ? h('p', { class: 'muted game-note' }, 'The game files set no spawn roll for this type, so it should always be there.')
         : null,
-      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, 'Costs a ', h('strong', null, itemLink(itemOf(m.keyItem), m.keyItem)), ' to open.')) : null,
+      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, cat.locked ? 'Opens with the ' : 'Costs a ', h('strong', null, itemLink(itemOf(m.keyItem), m.keyItem)), cat.locked ? '.' : ' to open.')) : null,
       cat.key && !m.keyItem ? h('p', { class: 'muted game-note' }, '🔑 The locked version opens with the ', itemLink(itemOf(cat.key), cat.key), '.') : null,
+      cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? '🔑 No key chosen yet. Edit the point to pick the key it needs.' : '🔑 Nobody has noted which key this needs yet.') : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
@@ -1367,12 +1411,66 @@ function renderEdit() {
       touch();
       draftPin.setIcon(pinIcon(m));
       draftPin.getElement().classList.add('selected', 'editing');
+      renderKeys();
     },
   });
 
+  // Every key in the game as a button, so a door or a chest gets the exact name.
+  const keyLabel = h('span', null);
+  const keyPicker = h('div', { class: 'key-picker' });
+  let allKeys = false;
+  const renderKeys = () => {
+    const cat = categoryOf(m);
+    const common = ['Bronze Key', 'Silver Key', 'Gold Key'];
+    const keys = itemsOfType('Key').sort((a, b) => common.includes(b.n) - common.includes(a.n) || (common.includes(a.n) ? a.r - b.r : a.n.localeCompare(b.n)));
+    const current = (m.keyItem || '').toLowerCase();
+    const shown = cat.locked || allKeys ? keys : keys.filter((k) => common.includes(k.n) || k.n === cat.key || k.n.toLowerCase() === current);
+    keyLabel.textContent = cat.locked ? 'Key it needs' : 'Key it costs to open (optional)';
+    keyInput.placeholder = cat.locked
+      ? 'Pick a key below, or type its name'
+      : cat.key
+        ? `Leave empty if it opens freely. Locked ones take the ${cat.key}`
+        : 'Leave empty if it opens freely';
+    setKids(
+      keyPicker,
+      shown.map((k) => {
+        const active = k.n.toLowerCase() === current;
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: `key-chip${active ? ' active' : ''}`,
+            'data-item': k.id,
+            'aria-pressed': String(active),
+            onclick: () => {
+              keyInput.value = active ? '' : k.n;
+              keyInput.dispatchEvent(new Event('input'));
+            },
+          },
+          itemIcon(k),
+          k.n,
+        );
+      }),
+      shown.length < keys.length
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'link-btn',
+              onclick: () => {
+                allKeys = true;
+                renderKeys();
+              },
+            },
+            `All ${keys.length} keys`,
+          )
+        : null,
+    );
+  };
+
   const renderShared = () => {
     const cat = categoryOf(m);
-    keyInput.placeholder = cat.key ? `Leave empty if it opens freely. Locked ones take the ${cat.key}` : 'Leave empty if it opens freely';
+    renderKeys();
     const known = cat.spawn !== null && cat.spawn !== undefined;
     spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatSpawn(cat.spawn)}` : 'Leave empty if unknown';
     if (gameLoot(cat).length) {
@@ -1509,7 +1607,7 @@ function renderEdit() {
         'Spawn chance at this spot (%)',
         spawnInput,
       ),
-      h('label', { class: 'field' }, 'Key it costs to open (optional)', keyInput),
+      h('div', { class: 'field' }, keyLabel, keyInput, keyPicker),
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
           'div',
@@ -1774,6 +1872,10 @@ function showItem(id) {
     onBack: () => {
       location.hash = mapHash();
     },
+    onPlan: (it) => {
+      planFor(it);
+      location.hash = mapHash();
+    },
     onShowOnMap: (it) => {
       const search = $('#search');
       search.value = it.n;
@@ -1842,6 +1944,7 @@ function onStoreEvent(event) {
   renderFilters();
   renderResults();
   renderHint();
+  if (route.open) refreshRoute();
   if (state.selectedId && !state.edit && state.markers.has(state.selectedId)) renderView(state.markers.get(state.selectedId));
 }
 
@@ -1944,6 +2047,23 @@ async function boot() {
   initSignIn();
   initGlobalEvents();
   initItemTips();
+  initRoute({
+    map: () => map,
+    mapSize: () => mapSize,
+    toLatLng,
+    markers: () => [...state.markers.values()],
+    mapId: () => state.mapId,
+    mapName: (id) => (state.maps.find((x) => x.id === id) || { name: id }).name,
+    isExit: (m) => m.categoryId === 'extraction',
+    categoryOf,
+    markerName,
+    typeIcon,
+    formatChance,
+    chanceAt,
+    dropsOf,
+    select: (id) => select(id, { fly: true }),
+    redrawPins,
+  });
   renderStatus();
 
   const { mapId } = readHash();

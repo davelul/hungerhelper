@@ -5,7 +5,7 @@
     { "id": "crate", "name": "Crate", "icon": "📦", "color": "#c7955b" },
     { "id": "barrel", "name": "Barrel", "icon": "🛢️", "color": "#a9763f", "img": "tavernwine" },
     { "id": "sack", "name": "Sack", "icon": "👜", "color": "#c9b28a", "img": "rye" },
-    { "id": "locked-container", "name": "Locked container", "icon": "🔒", "color": "#e0c060", "img": "key_bronze" }
+    { "id": "locked-container", "name": "Locked container", "icon": "🔒", "color": "#e0c060", "img": "key_bronze", "locked": true }
   ]},
   { "group": "Gathering", "items": [
     { "id": "herb", "name": "Herb", "icon": "🌿", "color": "#6fbf73", "img": "lavender" },
@@ -21,8 +21,8 @@
   ]},
   { "group": "World", "items": [
     { "id": "extraction", "name": "Extraction", "icon": "🚪", "color": "#5fc9c0", "img": "icon_extract_64_map" },
-    { "id": "dungeon", "name": "Dungeon entrance", "icon": "🕳️", "color": "#9d83d6" },
-    { "id": "locked-door", "name": "Locked door", "icon": "🗝️", "color": "#e0c060", "img": "key_silver" },
+    { "id": "dungeon", "name": "Dungeon entrance", "icon": "🕳️", "color": "#9d83d6", "locked": true },
+    { "id": "locked-door", "name": "Locked door", "icon": "🚪", "color": "#e0c060", "img": "key_unique_silver", "locked": true },
     { "id": "quest", "name": "Quest", "icon": "📜", "color": "#7fb2e6", "img": "label_quest" },
     { "id": "trap", "name": "Trap", "icon": "⚠️", "color": "#f0a030", "img": "icon_trap" },
     { "id": "poi", "name": "Point of interest", "icon": "⭐", "color": "#e6e0d0" }

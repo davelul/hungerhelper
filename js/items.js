@@ -47,6 +47,8 @@ export async function loadItems() {
 // Finds an item by its id, or by the exact name someone typed.
 export const itemOf = (key) => (key ? byId.get(key) || byName.get(String(key).toLowerCase()) || null : null);
 
+export const itemsOfType = (type) => catalogue.items.filter((item) => item.t === type);
+
 export function itemIcon(item, extra = '') {
   return h(
     'span',
@@ -211,7 +213,7 @@ export function searchItems(words, limit) {
 
 const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
 
-// ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item) }
+// ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
   const back = h('button', { type: 'button', class: 'btn', onclick: ctx.onBack }, '← Back to the map');
@@ -237,7 +239,12 @@ export function renderItemPage(root, id, ctx) {
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
           h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
           shortList(dropRows, 10, 'drops'),
-          h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onShowOnMap(item) }, 'Show the spots on the map'),
+          h(
+            'div',
+            { class: 'page-actions' },
+            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onShowOnMap(item) }, 'Show the spots on the map'),
+            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onPlan(item) }, 'Add to the route planner'),
+          ),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,

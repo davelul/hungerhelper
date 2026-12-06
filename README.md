@@ -50,6 +50,8 @@ Points made in local mode can be moved over: Export in local mode, switch to sha
 - `data/loot.json` holds the container and enemy types with their loot tables, item chances and spawn chances. It is generated from the game's own data, so regenerate it after a game patch instead of editing it by hand. A type's `spawn` is the default for that type; a single spot in the game can differ.
 - `data/items.json` lists every item with its description, rarity, base value and picture, plus the recipes, quests, cosmetics, shops and gathering spots that use it. `icons/` holds the item pictures. Both are generated from the game's own data, like `loot.json`. A type's `img` names the picture shown on the map; the game has no picture of a container, so a type borrows the picture of an item that fits it.
 - An item has its own page at `#/item/<id>`, for example `#/item/bronze-key`.
+- A type with `badge` shows a second small picture of what is inside, and a type with `locked` (doors, dungeon entrances) asks for the key it needs.
+- The route planner (`js/route.js`) takes a list of items, picks the placed points on the current map that can hold them (spawn chance times loot chance) and orders them into the shortest straight-line walk.
 
 Positions are stored as fractions of the map image, so a map image can be replaced by a sharper one with the same framing without moving any points.
 
