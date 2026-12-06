@@ -197,15 +197,15 @@ function draw() {
   if (!active()) return;
   const line = [...(route.start ? [at(route.start)] : []), ...route.plan.stops.map((s) => at(s.m)), ...(route.plan.end ? [at(route.plan.end.m)] : [])];
   if (line.length > 1) {
-    // An inked itinerary: a dark line with a thin pale edge, and an arrow on each leg.
-    L.polyline(line, { color: '#f1eadb', weight: 5, opacity: 0.85, interactive: false, lineJoin: 'round' }).addTo(layer);
-    L.polyline(line, { color: '#1b1814', weight: 2.5, opacity: 1, interactive: false, lineJoin: 'round' }).addTo(layer);
+    // An itinerary in red ink, the one colour the engraving does not use, on a pale casing.
+    L.polyline(line, { color: '#f4eee0', weight: 8, opacity: 0.92, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
+    L.polyline(line, { color: '#a5281b', weight: 3.5, opacity: 1, interactive: false, lineJoin: 'round', lineCap: 'round' }).addTo(layer);
     for (let i = 0; i + 1 < line.length; i += 1) {
       const a = line[i];
       const b = line[i + 1];
       const deg = (Math.atan2(-(b.lat - a.lat), b.lng - a.lng) * 180) / Math.PI;
       const mid = L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
-      L.marker(mid, { icon: L.divIcon({ className: 'route-arrow-wrap', html: h('div', { class: 'route-arrow', style: { transform: `rotate(${deg.toFixed(1)}deg)` } }), iconSize: [16, 16], iconAnchor: [8, 8] }), interactive: false, keyboard: false }).addTo(layer);
+      L.marker(mid, { icon: L.divIcon({ className: 'route-arrow-wrap', html: h('div', { class: 'route-arrow', style: { transform: `rotate(${deg.toFixed(1)}deg)` } }), iconSize: [24, 24], iconAnchor: [12, 12] }), interactive: false, keyboard: false }).addTo(layer);
     }
   }
 }
@@ -273,10 +273,8 @@ function elsewhere(item) {
 
 function itemLine(entry) {
   const { item } = entry;
-  let text;
-  if (entry.stops) {
-    text = `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'} \u00b7 ${ctx.formatChance(entry.chance)} for at least one`;
-  } else {
+  let text = null;
+  if (!entry.stops) {
     const types = ctx.dropsOf(item).slice(0, 3);
     const other = elsewhere(item);
     text = `No spot on this map yet.${other ? ` Placed spots: ${other}.` : ''}${types.length ? ` Look for ${types.map((t) => `${t.cat.name} (${ctx.formatChance(t.chance)})`).join(', ')}.` : ' The game files list no container or enemy that gives it.'}`;
@@ -285,7 +283,10 @@ function itemLine(entry) {
     'li',
     { class: entry.stops ? '' : 'missing' },
     itemIcon(item),
-    h('span', { class: 'route-item-text' }, itemLink(item), h('small', null, text)),
+    h('span', { class: 'route-item-text' }, itemLink(item), text ? h('small', null, text) : null),
+    entry.stops
+      ? h('span', { class: 'route-item-odds', title: `${ctx.formatChance(entry.chance)} chance of at least one ${item.n} over ${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'}` }, h('small', null, `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'}`), h('span', { class: 'loot-chance' }, ctx.formatChance(entry.chance)))
+      : null,
     h(
       'button',
       {
@@ -364,7 +365,22 @@ function render() {
           h(
             'div',
             { class: 'route-option' },
-            h('span', null, route.picking ? 'Click the map where you start' : route.start ? 'Start is set' : 'Start anywhere on the map'),
+            hasExit
+              ? h(
+                  'label',
+                  { class: 'route-check' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: route.endAtExit,
+                    onchange: (e) => {
+                      route.endAtExit = e.target.checked;
+                      save();
+                      refreshRoute();
+                    },
+                  }),
+                  h('span', null, 'End at an extraction'),
+                )
+              : h('span', null, route.picking ? 'Click the map' : route.start ? 'Start is set' : 'Start anywhere'),
             route.start || route.picking
               ? h(
                   'button',
@@ -377,7 +393,7 @@ function render() {
                       refreshRoute();
                     },
                   },
-                  route.picking ? 'Cancel' : 'Clear',
+                  route.picking ? 'Cancel: click the map' : 'Clear my start',
                 )
               : h(
                   'button',
@@ -392,22 +408,6 @@ function render() {
                   'Set my start',
                 ),
           ),
-          hasExit
-            ? h(
-                'label',
-                { class: 'route-option check' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: route.endAtExit,
-                  onchange: (e) => {
-                    route.endAtExit = e.target.checked;
-                    save();
-                    refreshRoute();
-                  },
-                }),
-                h('span', null, 'End at the nearest extraction'),
-              )
-            : null,
         ]
       : null,
     stops.length
@@ -438,7 +438,7 @@ function render() {
               ? h('li', null, h('button', { type: 'button', class: 'result', onclick: () => ctx.select(plan.end.id) }, h('span', { class: 'route-n exit' }, icon('flag', 12)), ctx.typeIcon(ctx.categoryOf(plan.end.m)), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, ctx.markerName(plan.end.m)))))
               : null,
           ),
-          h('p', { class: 'muted route-note' }, 'The chance is the spawn chance of the spot times the loot chance. The line is straight between spots, so walls and rivers are not counted.'),
+          h('p', { class: 'muted route-note' }, 'Chance at a stop: spawn chance of the spot times its loot chance. Lines are straight, so walls and rivers are not counted.'),
         ]
       : null,
   );

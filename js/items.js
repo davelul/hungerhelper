@@ -217,8 +217,10 @@ const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
   const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), 'Back to the map');
+  const mark = () => h('a', { class: 'page-mark', href: '#/', 'aria-label': 'Hunger Helper, back to the map', onclick: (e) => { e.preventDefault(); ctx.onBack(); } }, 'Hunger ', h('em', null, 'Helper'));
+  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, mark(), searchBox()));
   if (!item) {
-    setKids(root, h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox())), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
+    setKids(root, bar(), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
   }
   const u = uses[item.ix] || blank();
@@ -227,7 +229,7 @@ export function renderItemPage(root, id, ctx) {
   const keyPoints = ctx.keyPoints(item);
 
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance, drops[0].chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -286,20 +288,29 @@ export function renderItemPage(root, id, ctx) {
 
   setKids(
     root,
-    h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox())),
+    bar(),
     h(
       'div',
       { class: 'page-inner' },
       h(
         'div',
         { class: 'page-head' },
-        itemIcon(item, 'huge'),
         h(
           'div',
-          null,
-          h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
-          h('h1', null, item.n),
-          item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+          { class: 'page-main' },
+          // The name plate: the same paper cartouche that names a point on the map.
+          h(
+            'div',
+            { class: 'page-plate' },
+            itemIcon(item, 'huge'),
+            h(
+              'div',
+              { class: 'page-titles' },
+              h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
+              h('h1', null, item.n),
+              item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+            ),
+          ),
           drops.length
             ? h(
                 'div',

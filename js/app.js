@@ -106,7 +106,7 @@ const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name
 const typeIcon = (cat, size = '') =>
   h(
     'span',
-    { class: `filter-icon ${cat.shape || 'round'}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    { class: `filter-icon ${cat.shape || 'round'}${cat.size ? ` ${cat.size}` : ''}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
     cat.img ? h('span', { class: 'type-pic' }, picture(cat.img)) : cat.icon,
   );
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
@@ -302,7 +302,8 @@ function fitMap(animate, whole = false) {
     map.fitBounds(mapBounds, { animate, duration: 0.3, padding: [24, 24] });
     return;
   }
-  const zoom = map.getBoundsZoom(mapBounds, true);
+  // A touch closer on a phone, so the ragged edge of the sheet stays off the screen.
+  const zoom = map.getBoundsZoom(mapBounds, true) + (window.innerWidth <= 760 ? 0.08 : 0);
   const size = map.getSize();
   const scale = map.getZoomScale(zoom, 0);
   const tall = mapSize.h * scale > size.y + 1;
@@ -313,7 +314,7 @@ function fitMap(animate, whole = false) {
 function updatePinScale() {
   const span = map.getMaxZoom() - map.getMinZoom() || 1;
   const t = (map.getZoom() - map.getMinZoom()) / span;
-  const small = window.innerWidth <= 760 ? 0.82 : 1;
+  const small = window.innerWidth <= 760 ? 0.94 : 1;
   $('#map').style.setProperty('--pin-scale', ((0.74 + clamp(t, 0, 1) * 0.56) * small).toFixed(3));
 }
 
@@ -374,7 +375,7 @@ function pinIcon(m) {
   const step = routeStep(m.id);
   const el = h(
     'div',
-    { class: `pin ${cat.shape || 'round'}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    { class: `pin ${cat.shape || 'round'}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
     m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
     enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
@@ -510,7 +511,8 @@ function renderFilters() {
           title: anyShown ? `Hide all ${group.group.toLowerCase()}` : `Show all ${group.group.toLowerCase()}`,
           onclick: () => setAll(ids, !anyShown),
         },
-        h('span', null, group.group),
+        h('span', { class: `group-key ${items[0].shape || 'round'}`, style: { '--c': items[0].color }, 'aria-hidden': 'true' }),
+        h('span', { class: 'group-name' }, group.group),
         h('span', { class: 'group-count' }, String(ids.reduce((n, id) => n + (counts.get(id) || 0), 0))),
       ),
       items.map((cat) =>
@@ -524,7 +526,7 @@ function renderFilters() {
           }),
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
-          (counts.get(cat.id) || 0) > 1 ? h('span', { class: 'filter-count' }, String(counts.get(cat.id))) : null,
+          h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
           h('span', { class: 'filter-act', title: state.hidden.has(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(state.hidden.has(cat.id) ? 'eye-off' : 'eye', 15)),
         ),
       ),
@@ -588,7 +590,7 @@ function renderResults() {
         h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
-      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance, bestHere), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
     );
   });
 
@@ -611,7 +613,7 @@ function renderResults() {
         h('span', { class: 'result-title' }, cat.name),
         h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
-      h('span', { class: 'result-chance' }, meter(hit.chance, types[0].hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
+      h('span', { class: 'result-chance' }, meter(hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
     ),
   );
 
@@ -692,7 +694,7 @@ function renderStatus() {
 
   if (store.mode === 'local') {
     box.replaceChildren(
-      h('p', null, h('strong', null, 'Local mode. '), 'Points are saved in this browser only.'),
+      h('p', { title: 'Points are saved in this browser only.' }, h('strong', null, 'Local mode'), ' \u00b7 this browser'),
       h('div', { class: 'status-actions' }, exportBtn, importBtn),
     );
   } else if (store.user) {
@@ -979,7 +981,7 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          l.chance !== null && l.chance !== undefined ? meter(l.chance, sorted[0].chance ?? 100) : null,
+          l.chance !== null && l.chance !== undefined ? meter(l.chance) : null,
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
@@ -1066,9 +1068,9 @@ function gameLootSection(cat, tokens) {
       { class: 'block' },
       h(
         'h3',
-        { class: 'loot-head' },
+        { class: 'loot-title' },
         h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `Drops from every ${cat.name}` : `Loot in every ${cat.name}`),
-        h('span', null, cat.enemy ? 'Chance per kill' : 'Chance per opening'),
+        h('span', { class: 'loot-total' }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'}`),
       ),
       t.rows.length > short
         ? h('input', {
@@ -1082,9 +1084,10 @@ function gameLootSection(cat, tokens) {
             },
           })
         : null,
+      h('div', { class: 'tier-cols', 'aria-hidden': 'true' }, h('span', null, 'Chance'), h('span', null, 'Item')),
       list,
       more,
-      h('p', { class: 'muted table-foot' }, `The chance is for at least one. Game files, ${gameDate()}.`),
+      h('p', { class: 'muted table-foot' }, `Chance of at least one ${cat.enemy ? 'per kill' : 'each time it is opened'}. Game files, ${gameDate()}.`),
     );
   }
 }
@@ -1127,6 +1130,7 @@ function renderView(m) {
       'div',
       { class: 'drawer-body' },
       facts.length ? h('dl', { class: 'facts' }, facts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
+      m.notes ? h('section', { class: 'block note-block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       cat.spawnNote && !ownSpawn ? h('p', { class: 'muted game-note' }, cat.spawnNote) : null,
       cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
       cat.spawnPoint
@@ -1143,7 +1147,6 @@ function renderView(m) {
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
       cat.spawnPoint ? enemies.map((e) => gameLootSection(e, tokens)) : gameLootSection(cat, tokens),
-      m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length && !cat.spawnPoint
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
@@ -1151,8 +1154,8 @@ function renderView(m) {
     h(
       'footer',
       { class: 'drawer-actions' },
-      store.canEdit() ? h('button', { type: 'button', class: 'btn primary', onclick: () => startEdit(m) }, 'Edit') : null,
-      h('button', { type: 'button', class: 'btn', onclick: () => copyLink(m) }, 'Copy link'),
+      h('button', { type: 'button', class: 'btn', onclick: () => copyLink(m) }, icon('link', 15), 'Copy link'),
+      store.canEdit() ? h('button', { type: 'button', class: 'btn', onclick: () => startEdit(m) }, 'Edit') : null,
       store.canEdit() ? h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, 'Delete') : null,
     ),
   );
@@ -2137,6 +2140,10 @@ function initGlobalEvents() {
   $('#sidebar-toggle').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
   $('#scrim').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
   $('#topbar-title').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
+  $('#legend-btn').addEventListener('click', () => {
+    document.body.classList.add('sidebar-open');
+    $('#filters').scrollIntoView({ block: 'start' });
+  });
   $('#topbar-search').addEventListener('click', () => {
     document.body.classList.add('sidebar-open');
     setTimeout(() => $('#search').focus(), 250);
@@ -2171,6 +2178,8 @@ async function boot() {
       // One colour for each group and a shape for each kind: round holds loot, a diamond is an enemy, a square is a place.
       if (GROUP_COLORS[group.group]) cat.color = GROUP_COLORS[group.group];
       cat.shape = cat.enemy || cat.spawnPoint || group.group === 'Enemies' ? 'diamond' : group.group === 'World' ? 'square' : 'round';
+      // Small and large variants of the same container share a picture, so the pin itself is smaller or larger.
+      cat.size = /^Small |\(small\)/.test(cat.name) ? 'sz-s' : /^Large |\(large\)/.test(cat.name) ? 'sz-l' : '';
       state.categories.set(cat.id, cat);
       for (const old of cat.aliases || []) state.aliases.set(old, cat.id);
     }
