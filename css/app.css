@@ -1,4 +1,4 @@
-/* Hunger Helper. A quiet dark instrument around an old survey map:
+/* Hunger Sater. A quiet dark instrument around an old survey map:
    a display serif for names, a text serif for reading, one accent. Paper is the material for what is in focus. */
 
 @font-face {
@@ -189,7 +189,7 @@ main {
   display: contents;
 }
 
-#topbar-title,
+#topbar-mid,
 #topbar-search {
   display: none;
 }
@@ -224,6 +224,17 @@ main {
 
 .brand-mark {
   flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 8px 18px -8px rgba(0, 0, 0, 0.8);
+}
+
+.brand h1 em {
+  transition: color 0.15s;
+}
+
+.brand:hover h1 em {
   color: var(--accent);
 }
 
@@ -3465,24 +3476,39 @@ body.route-open #filters {
     color: var(--text);
   }
 
-  #topbar-title {
+  /* the name leads Home; the line under it names the map and opens the list of maps */
+  #topbar-mid {
     display: flex;
     flex: 1;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
     min-width: 0;
-    padding: 0;
+  }
+
+  #topbar-brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px 3px;
+    font: 400 20px/1 var(--serif);
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  #topbar-brand img {
+    border-radius: 4px;
+  }
+
+  #topbar-brand em {
+    color: var(--text-2);
+  }
+
+  #topbar-title {
+    display: flex;
+    align-items: center;
+    padding: 3px 14px 6px;
     background: none;
     border: 0;
-  }
-
-  #topbar-title > span {
-    font: 400 20px/1 var(--serif);
-  }
-
-  #topbar-title em {
-    color: var(--text-2);
   }
 
   #topbar-title small {
@@ -3499,11 +3525,6 @@ body.route-open #filters {
   body:not(.legend-only) #filters,
   #map-tabs {
     display: none;
-  }
-
-  #topbar-title {
-    min-height: 44px;
-    justify-content: center;
   }
 
   #topbar-title small .ico {
@@ -5202,12 +5223,8 @@ small .quest-link:hover {
   border-top: 1px solid var(--line);
 }
 
-/* outside the map only the menu is left in the side column, and the stage behind a page rests */
-body:not([data-view='map']) #map-tools {
-  display: none;
-}
-
-body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-bar, #drawer) {
+/* the side column is the same on every page; outside the map the stage behind a page rests */
+body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-bar, #drawer, #drawer-resize, #map-switch) {
   visibility: hidden;
 }
 
@@ -5970,4 +5987,337 @@ body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ------------------------------------------------- maps at the top of the map */
+
+#map-switch {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 900;
+  display: flex;
+  gap: 2px;
+  max-width: calc(100% - 32px);
+  padding: 3px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+#map-switch button {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 7px 13px 9px;
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  font: 500 13px/1.2 var(--body);
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 0.15s, background 0.15s;
+}
+
+#map-switch button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#map-switch button.active {
+  color: var(--text);
+}
+
+#map-switch button.active::after {
+  content: '';
+  position: absolute;
+  left: 13px;
+  right: 13px;
+  bottom: 4px;
+  height: 1.5px;
+  background: var(--accent);
+}
+
+/* the note about one type sits under the maps; both keep to the part of the map the details panel leaves free */
+@media (min-width: 761px) {
+  #only-bar {
+    top: 66px;
+    max-width: calc(100% - 32px);
+  }
+
+  main:has(#drawer:not([hidden])) :is(#map-switch, #only-bar) {
+    left: calc((100% - var(--drawer)) / 2);
+    max-width: calc(100% - var(--drawer) - 32px);
+  }
+}
+
+/* ------------------------------------------------- panels that can be dragged */
+
+#sidebar {
+  position: relative;
+}
+
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1150;
+  width: 11px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer.dragging::after {
+  background: var(--accent);
+  box-shadow: 0 0 0 0.5px var(--accent);
+}
+
+.resizer:focus-visible {
+  outline: 0;
+}
+
+#sidebar-resize {
+  right: -6px;
+}
+
+#drawer-resize {
+  right: calc(min(var(--drawer), 100%) - 6px);
+  z-index: 1001;
+}
+
+#drawer[hidden] + #drawer-resize {
+  display: none;
+}
+
+body.resizing,
+body.resizing * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+body.resizing #drawer {
+  animation: none;
+}
+
+/* ------------------------------------------------- loose loot on a point */
+
+.inner-field .loot-filter {
+  margin: 0;
+}
+
+.inner-field .key-picker {
+  max-height: 232px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.inner-note {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ------------------------------------------------- the page of a type */
+
+.type-seal {
+  border-color: var(--paper-muted);
+  background: rgba(27, 24, 20, 0.92);
+}
+
+.type-loot-body {
+  grid-column: 1 / -1;
+  max-width: 620px;
+}
+
+.type-loot-body .block:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.plain li small {
+  margin-left: 0;
+}
+
+/* ------------------------------------------------- what vendors paid */
+
+.price-list li {
+  padding: 9px 2px;
+}
+
+.price-list .drop-name {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.price-list .drop-name small {
+  margin-left: 0;
+}
+
+.price {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.price strong {
+  font: 400 21px/1 var(--serif);
+  color: var(--text);
+}
+
+.price small {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.price-list li.best .price strong {
+  color: var(--accent);
+}
+
+.price-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--faint);
+}
+
+.price-none {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.price-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.8fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  max-width: 640px;
+  margin-top: 16px;
+}
+
+.price-form select,
+.price-form input {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  background: none;
+  border: 1px solid var(--field);
+  border-radius: var(--r);
+  font: 400 15px/1 var(--body);
+  color: var(--text);
+}
+
+.price-form select:focus,
+.price-form input:focus {
+  border-color: var(--accent);
+  outline: 0;
+}
+
+.price-form option,
+.price-form optgroup {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* ------------------------------------------------- schemas */
+
+.schema-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 26px;
+  padding-bottom: 26px;
+}
+
+.schema-tools .page-search.quest-find {
+  margin: 0;
+}
+
+.schema-tools .scope::before {
+  content: 'Rarity';
+}
+
+.page-block > h2 small {
+  margin-left: 12px;
+  font: 500 12px/1 var(--body);
+  letter-spacing: 0.11em;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--faint);
+  vertical-align: middle;
+}
+
+.schema-list .drop-name {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.schema-list .drop-name small {
+  margin-left: 0;
+}
+
+.schema-src {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 44%;
+  font-size: 14px;
+  text-align: right;
+}
+
+.schema-src small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.section-seal {
+  color: var(--accent);
+}
+
+@container page (max-width: 700px) {
+  .price-form {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .price-form select:first-child,
+  .price-form button {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  #map-switch,
+  .resizer {
+    display: none;
+  }
+
+  #sidebar {
+    position: fixed;
+  }
+
 }

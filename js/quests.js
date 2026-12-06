@@ -12,18 +12,24 @@ const KINDS = [
 ];
 const KIND_NAME = Object.fromEntries(KINDS);
 const VERBS = { fetch: 'Bring', deposit: 'Deposit', go: 'Go to', find: 'Find', talk: 'Talk', kill: 'Kill', extract: 'Extract' };
+// The section opens on the quests themselves, every time: the tab is kept only while the page stays open.
 const TABS = [
-  ['need', 'Items needed'],
   ['quests', 'Quests'],
+  ['need', 'Items needed'],
   ['lines', 'Quest lines'],
 ];
 
 /* ------------------------------------------------------------- progress */
 
+// Coming to the section from elsewhere shows the quests themselves, whatever tab was open last.
+export function openOnQuests() {
+  progress.tab = 'quests';
+}
+
 // done: quest id -> { took: { item id: count } }, the items the tick took off your counts
 // have: item id -> how many you hold
 function load() {
-  const base = { done: {}, have: {}, kinds: ['story'], showDone: false, tab: 'need' };
+  const base = { done: {}, have: {}, kinds: ['story'], showDone: false, tab: 'quests' };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
     if (saved && typeof saved === 'object') {
@@ -31,7 +37,6 @@ function load() {
       if (saved.have && typeof saved.have === 'object') base.have = saved.have;
       if (Array.isArray(saved.kinds)) base.kinds = saved.kinds.filter((k) => KIND_NAME[k]);
       base.showDone = Boolean(saved.showDone);
-      if (TABS.some(([id]) => id === saved.tab)) base.tab = saved.tab;
     }
   } catch {
     /* start empty */

@@ -15,12 +15,14 @@
     { "id": "food", "name": "Food", "icon": "?", "color": "#d9ae5c", "img": "apple" }
   ]},
   { "group": "Enemies", "items": [
-    { "id": "enemy-spawn", "name": "Enemy spawn", "icon": "?", "color": "#cf4f3b", "img": "icon_enemy", "spawnPoint": true },
     { "id": "enemy", "name": "Unknown enemy", "icon": "?", "color": "#cf4f3b", "img": "icon_enemy" },
-    { "id": "elite", "name": "Elite", "icon": "?", "color": "#cf4f3b", "img": "trophy_dregheadelite" },
-    { "id": "boss", "name": "Boss", "icon": "?", "color": "#cf4f3b", "img": "trophy_bruteelite" }
+    { "id": "elite", "name": "Elite", "icon": "?", "color": "#cf4f3b", "img": "trophy_dregheadelite" }
+  ]},
+  { "group": "Loose loot", "items": [
+    { "id": "loose-loot", "name": "Loose loot", "icon": "?", "color": "#dd8fb6", "img": "icon_loot", "holds": "loose" }
   ]},
   { "group": "World", "items": [
+    { "id": "player-spawn", "name": "Player Spawn", "icon": "?", "color": "#e6dfcf", "img": "icon_teammate", "aliases": ["enemy-spawn"] },
     { "id": "extraction", "name": "Extraction", "icon": "?", "color": "#63c2b1", "img": "icon_extract_64_map" },
     { "id": "dungeon", "name": "Dungeon entrance", "icon": "?", "color": "#e6dfcf", "img": "icon_vault", "locked": true },
     { "id": "locked-door", "name": "Locked door", "icon": "?", "color": "#e6dfcf", "img": "key_unique_silver", "locked": true },

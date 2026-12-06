@@ -1,4 +1,4 @@
--- Hunger Helper shared storage.
+-- Hunger Sater shared storage.
 -- Run this once in Supabase: SQL Editor > New query > paste > Run.
 -- Everyone can read. Only signed-in users can add, change or delete.
 

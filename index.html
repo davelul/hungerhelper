@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Hunger Helper: maps, quests and items for HUNGER</title>
+  <title>Hunger Sater: maps, quests and items for HUNGER</title>
   <meta name="description" content="Unofficial field atlas for HUNGER. Interactive maps, every quest and what it asks for, and where each item is found.">
   <meta name="theme-color" content="#0f0e0c">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2317140f' stroke='%23d9b25f' stroke-width='3'/%3E%3Cpath d='M11 9v14M21 9v14M11 16h10' stroke='%23ece4d2' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/png" sizes="32x32" href="brand/icon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="brand/icon-64.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="brand/icon-192.png">
+  <link rel="apple-touch-icon" href="brand/apple-touch-icon.png">
   <link rel="preload" href="vendor/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="vendor/fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
@@ -16,19 +19,21 @@
   <script>
     // Which section the address asks for, known before the first paint so the map does not flash by.
     document.body.dataset.view = (function (p) {
-      return !p || p === 'home' ? 'home' : p === 'quests' || p === 'quest' ? 'quests' : p === 'item' || p === 'vendor' ? 'item' : 'map';
+      return !p || p === 'home' ? 'home' : p === 'quests' || p === 'quest' ? 'quests' : p === 'schemas' ? 'schemas' : p === 'item' || p === 'vendor' || p === 'type' ? 'item' : 'map';
     })(location.hash.split('/')[1]);
+    // The widths the side panels were dragged to, also known before the first paint.
+    try {
+      var w = JSON.parse(localStorage.getItem('hh.widths') || '{}');
+      if (w.sidebar > 0) document.documentElement.style.setProperty('--sidebar', w.sidebar + 'px');
+      if (w.drawer > 0) document.documentElement.style.setProperty('--drawer', w.drawer + 'px');
+    } catch (e) {}
   </script>
   <div id="app">
     <aside id="sidebar" aria-label="Menu">
-      <a class="brand" href="#/" aria-label="Hunger Helper, home">
-        <svg class="brand-mark" viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">
-          <circle cx="20" cy="20" r="18.5" fill="none" stroke="currentColor" stroke-width="1"/>
-          <circle cx="20" cy="20" r="15.5" fill="none" stroke="currentColor" stroke-width="0.6" stroke-dasharray="1 2.2"/>
-          <text x="20" y="27.5" text-anchor="middle" font-family="'Instrument Serif', Georgia, serif" font-size="22" fill="currentColor">H</text>
-        </svg>
+      <a class="brand" href="#/" aria-label="Hunger Sater, home" title="Home">
+        <img class="brand-mark" src="brand/mark.webp" width="42" height="42" alt="">
         <div>
-          <h1>Hunger <em>Helper</em></h1>
+          <h1>Hunger <em>Sater</em></h1>
           <p>Unofficial field atlas</p>
         </div>
       </a>
@@ -38,6 +43,7 @@
         <a id="nav-map" href="#/"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5.500L4 7.500v11l5-2 6 2 5-2v-11l-5 2z"/><path d="M9 5.500v11M15 7.500v11"/></svg><span>Map</span></a>
         <button id="route-toggle" class="nav-sub" type="button" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18.5" r="2"/><circle cx="18" cy="5.5" r="2"/><path d="M8 18.5h7.5a3.25 3.25 0 000-6.5h-7a3.25 3.25 0 010-6.5H16"/></svg><span>Route planner</span></button>
         <a id="quests-link" href="#/quests"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10a1.500 1.500 0 011.500 1.500v13a1.500 1.500 0 01-1.500 1.500H7a1.500 1.500 0 01-1.500-1.500v-13A1.500 1.500 0 017 4z"/><path d="M9 9h6M9 12.500h6M9 16h3.500"/></svg><span>Quests</span><small id="quests-sub"></small></a>
+        <a id="nav-schemas" href="#/schemas"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.500 3.500h8.500l3 3v14H6.500z"/><path d="M15 3.500v3h3"/><path d="M12 10l2.400 3.250-2.400 3.250-2.400-3.250z"/></svg><span>Schemas</span></a>
       </nav>
 
       <div id="map-tools">
@@ -59,6 +65,7 @@
       </div>
 
       <footer id="status"></footer>
+      <div id="sidebar-resize" class="resizer" role="separator" aria-orientation="vertical" aria-label="Width of the menu" title="Drag to resize. Double-click to reset." tabindex="0"></div>
       <button id="sidebar-close" type="button" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </aside>
 
@@ -66,7 +73,10 @@
       <div id="map" aria-label="Interactive map"></div>
       <header id="topbar">
         <button id="sidebar-toggle" type="button" aria-label="Show or hide the menu" aria-controls="sidebar"><svg class="ico" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-        <button id="topbar-title" type="button" aria-label="Choose a map"><span>Hunger <em>Helper</em></span><small><span id="topbar-map"></span><svg class="ico" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></small></button>
+        <div id="topbar-mid">
+        <a id="topbar-brand" href="#/" aria-label="Hunger Sater, home"><img src="brand/mark.webp" width="20" height="20" alt=""><span>Hunger <em>Sater</em></span></a>
+        <button id="topbar-title" type="button" aria-label="Choose a map"><small><span id="topbar-map"></span><svg class="ico" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></small></button>
+        </div>
         <button id="topbar-search" type="button" aria-label="Search"><svg class="ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
       </header>
       <div id="scrim" aria-hidden="true"></div>
@@ -76,12 +86,15 @@
         <button type="button" data-zoom="fit" aria-label="Show the whole map"><svg class="ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
       <button id="legend-btn" type="button" aria-label="Legend and filters"><svg class="ico" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l8.500 4.500L12 13 3.500 8.500z"/><path d="M3.500 12.500L12 17l8.500-4.500"/><path d="M3.500 16.500L12 21l8.500-4.500"/></svg><span>Legend</span></button>
+      <nav id="map-switch" aria-label="Maps"></nav>
       <div id="hint" hidden></div>
       <div id="only-bar" hidden></div>
       <aside id="drawer" aria-label="Point details" hidden></aside>
+      <div id="drawer-resize" class="resizer" role="separator" aria-orientation="vertical" aria-label="Width of the details panel" title="Drag to resize. Double-click to reset." tabindex="0"></div>
       <section id="home-page" class="page" aria-label="Home" hidden></section>
       <section id="item-page" class="page" aria-label="Item details" hidden></section>
       <section id="quest-page" class="page" aria-label="Quests" hidden></section>
+      <section id="schemas-page" class="page" aria-label="Schemas" hidden></section>
     </main>
   </div>
 

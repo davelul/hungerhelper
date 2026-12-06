@@ -9,6 +9,8 @@ const RANKS = ['Apprentice', 'Journeyman', 'Expert', 'Artisan', 'Mastercrafter']
 
 const blank = () => ({ madeBy: [], usedIn: [], teaches: [], unlocks: [], unlockedBy: [], questNeed: [], questReward: [], cosmetics: [], cost: null, vendors: [], nodes: [] });
 const use = (i) => (uses[i] ||= blank());
+// What an item is made from, sold by, rewarded for and so on.
+export const usesOf = (item) => uses[item.ix] || blank();
 
 export async function loadItems() {
   const data = await fetch('data/items.json')
@@ -176,7 +178,7 @@ function section(title, note, ...kids) {
 }
 
 // A list that shows the first rows and a button for the rest.
-function shortList(rows, limit, cls) {
+export function shortList(rows, limit, cls) {
   if (!rows.length) return null;
   const list = h('ul', { class: cls });
   let all = rows.length <= limit;
@@ -194,7 +196,7 @@ function shortList(rows, limit, cls) {
   return [list, more];
 }
 
-function searchBox() {
+export function pageSearch() {
   const results = h('div', { class: 'page-search-results', hidden: true });
   const input = h('input', {
     type: 'search',
@@ -216,15 +218,21 @@ function searchBox() {
   return h('div', { class: 'page-search' }, icon('search', 16), input, results);
 }
 
-// Items whose name holds every word, names that start with the query first.
+// Items whose name holds every word, names that start with the query first. A word may also be the kind of thing,
+// so "schema" lists the Schemas and "rare schema" the rare ones.
 export function searchItems(words, limit) {
   const query = words.join(' ');
   const out = [];
   for (const item of catalogue.items) {
     const name = item.n.toLowerCase();
     if (words.every((w) => name.includes(w))) out.push({ item, rank: name === query ? 0 : name.startsWith(query) ? 1 : 2 });
+    else {
+      const kind = [item.t.toLowerCase(), `${item.t.toLowerCase()}s`];
+      const rarity = (catalogue.rarities[item.r] || '').toLowerCase();
+      if (words.some((w) => kind.includes(w)) && words.every((w) => name.includes(w) || kind.includes(w) || w === rarity)) out.push({ item, rank: 3 });
+    }
   }
-  out.sort((a, b) => a.rank - b.rank || a.item.n.length - b.item.n.length || a.item.n.localeCompare(b.item.n));
+  out.sort((a, b) => a.rank - b.rank || (a.rank === 3 ? b.item.r - a.item.r : a.item.n.length - b.item.n.length) || a.item.n.localeCompare(b.item.n));
   return out.slice(0, limit).map((x) => x.item);
 }
 
@@ -232,11 +240,12 @@ export function searchItems(words, limit) {
 const dash = (s) => String(s).replace(/ - /g, ' \u2013 ');
 const questRef = (q) => [h('a', { class: 'quest-link', href: `#/quest/${encodeURIComponent(q.id)}` }, q.n), h('small', null, ` ${q.npc}${q.k === 'story' ? '' : `, ${q.k}`}`)];
 
-// ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
+// ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item),
+//        prices(item), savePrices(item, list), canEdit(), onSignIn(), onError(err) }
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
   const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), ctx.backLabel || 'Back to the map');
-  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox()));
+  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, pageSearch()));
   if (!item) {
     setKids(root, bar(), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
@@ -287,7 +296,7 @@ export function renderItemPage(root, id, ctx) {
                   'li',
                   null,
                   h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)),
-                  h('span', { class: 'drop-name' }, h('a', { class: 'quest-link drop-title', href: vendorHref(v) }, v.n), v.role ? h('small', null, v.role) : null, shopOpens(v) ? h('small', { class: 'shop-opens' }, shopOpens(v)) : null),
+                  h('span', { class: 'drop-name' }, h('a', { class: 'quest-link drop-title', href: vendorHref(v) }, v.n), v.role || v.at ? h('small', null, [v.role, v.at].filter(Boolean).join(' \u00b7 ')) : null, shopOpens(v) ? h('small', { class: 'shop-opens' }, shopOpens(v)) : null),
                   pct === null ? null : chance(share(pct), pct),
                 ),
               ),
@@ -332,7 +341,9 @@ export function renderItemPage(root, id, ctx) {
   else if (u.vendors.length) heroFacts.push({ label: 'Source', value: 'Shop', hint: u.vendors[0].v.n });
   const useCount = u.usedIn.length + u.questNeed.length + u.cosmetics.length;
   if (useCount) heroFacts.push({ label: 'Used in', value: String(useCount), hint: [u.usedIn.length ? `${u.usedIn.length} ${u.usedIn.length === 1 ? 'recipe' : 'recipes'}` : null, u.questNeed.length ? `${u.questNeed.length} quest ${u.questNeed.length === 1 ? 'step' : 'steps'}` : null, u.cosmetics.length ? `${u.cosmetics.length} ${u.cosmetics.length === 1 ? 'cosmetic' : 'cosmetics'}` : null].filter(Boolean).join(', ') });
-  if (item.v) heroFacts.push({ label: 'Base value', value: item.v.toLocaleString('en'), hint: 'before the trader\u2019s cut' });
+  const paid = [...ctx.prices(item)].sort((a, b) => b.price - a.price)[0];
+  if (paid) heroFacts.push({ label: 'Best buyer', value: paid.price.toLocaleString('en'), hint: `${(vendorOf(paid.vendor) || { n: paid.vendor }).n}${item.v ? `, base value ${item.v.toLocaleString('en')}` : ''}` });
+  else if (item.v) heroFacts.push({ label: 'Base value', value: item.v.toLocaleString('en'), hint: 'before the trader\u2019s cut' });
 
   setKids(
     root,
@@ -372,6 +383,7 @@ export function renderItemPage(root, id, ctx) {
       ),
       find,
       used,
+      item.t === 'Money' ? null : h('section', { class: 'page-block' }, h('h2', null, 'Selling it'), priceSection(item, ctx)),
       !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,
       !find && used ? h('p', { class: 'muted' }, 'The game files list no container, enemy or recipe that gives this item.') : null,
       find && !used ? h('p', { class: 'muted' }, 'The game files list no recipe, quest or lock that uses this item.') : null,
@@ -381,13 +393,94 @@ export function renderItemPage(root, id, ctx) {
   return item;
 }
 
+/* ------------------------------------------------------- what vendors pay */
+
+const REPUTATION = ['Neutral', 'Friendly', 'Honoured', 'Revered', 'Exalted'];
+const today = () => new Date().toISOString().slice(0, 10);
+const shortDate = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
+// The block on the item page that is in front, so a price a friend notes shows at once.
+let priceBlock = null;
+export function refreshPrices(itemId) {
+  if (priceBlock && priceBlock.item.id === itemId && priceBlock.root.isConnected) priceBlock.render();
+}
+
+// The game files hold one base value for an item and no price per vendor, so the best buyer is what people were paid.
+function priceSection(item, ctx) {
+  const root = h('div', { class: 'sub wide prices' });
+  let busy = false;
+  const save = async (list) => {
+    if (busy) return;
+    busy = true;
+    try {
+      await ctx.savePrices(item, list);
+    } catch (err) {
+      ctx.onError(err);
+    }
+    busy = false;
+    render();
+  };
+  const render = () => {
+    const list = [...ctx.prices(item)].sort((a, b) => b.price - a.price || (b.at || '').localeCompare(a.at || ''));
+    const best = list.length ? list[0].price : 0;
+    const rows = list.map((p) => {
+      const v = vendorOf(p.vendor);
+      const name = v ? v.n : p.vendor;
+      return h(
+        'li',
+        { class: p.price === best ? 'best' : '' },
+        h('span', { class: 'seal', 'aria-hidden': 'true' }, name.replace(/^The /, '').slice(0, 1)),
+        h('span', { class: 'drop-name' }, v ? h('a', { class: 'quest-link drop-title', href: vendorHref(v) }, name) : h('span', { class: 'drop-title' }, name), h('small', null, [v && v.at, p.rep ? `at ${p.rep}` : null, shortDate(p.at)].filter(Boolean).join(' \u00b7 '))),
+        h('span', { class: 'price' }, h('strong', null, p.price.toLocaleString('en')), item.v ? h('small', null, `${Math.round((p.price / item.v) * 100)}% of base`) : null),
+        ctx.canEdit() ? h('button', { type: 'button', class: 'icon-btn price-del', 'aria-label': `Remove the price from ${name}`, title: 'Remove', onclick: () => save(ctx.prices(item).filter((x) => !(x.vendor === p.vendor && x.rep === p.rep && x.price === p.price))) }, icon('close', 14)) : null,
+      );
+    });
+    const groups = [
+      ['Outer Ramparts', catalogue.vendors.filter((v) => v.at === 'Outer Ramparts')],
+      ['Cauldron', catalogue.vendors.filter((v) => v.at === 'Cauldron')],
+      ['Elsewhere', catalogue.vendors.filter((v) => !v.at)],
+    ];
+    const vendor = h('select', { 'aria-label': 'Vendor', required: true }, h('option', { value: '' }, 'Vendor'), groups.map(([label, vs]) => (vs.length ? h('optgroup', { label }, [...vs].sort((a, b) => a.n.localeCompare(b.n)).map((v) => h('option', { value: v.id }, v.n))) : null)));
+    const price = h('input', { type: 'number', min: 1, max: 9999999, step: 1, inputMode: 'numeric', placeholder: 'Paid', 'aria-label': 'What the vendor paid', required: true });
+    const rep = h('select', { 'aria-label': 'Your reputation with the vendor' }, h('option', { value: '' }, 'Reputation'), REPUTATION.map((r) => h('option', { value: r }, r)));
+    const form = ctx.canEdit()
+      ? h(
+          'form',
+          {
+            class: 'price-form',
+            onsubmit: (e) => {
+              e.preventDefault();
+              const n = Math.round(Number(price.value));
+              if (!vendor.value || !(n > 0)) return;
+              // One figure for each vendor at each reputation: a new one replaces the old.
+              save([...ctx.prices(item).filter((x) => !(x.vendor === vendor.value && x.rep === rep.value)), { vendor: vendor.value, price: n, rep: rep.value, at: today() }]);
+            },
+          },
+          vendor,
+          price,
+          rep,
+          h('button', { type: 'submit', class: 'btn' }, 'Note the sale'),
+        )
+      : h('p', { class: 'muted' }, h('button', { type: 'button', class: 'link-btn', onclick: ctx.onSignIn }, 'Sign in'), ' to note what a vendor paid you.');
+    setKids(
+      root,
+      h('h3', null, list.length ? (list.length === 1 ? 'What 1 vendor paid' : `What vendors paid, highest first`) : 'What vendors paid'),
+      h('p', { class: 'muted' }, `The game files hold ${item.v ? `one base value for this item, ${item.v.toLocaleString('en')},` : 'no value for this item'} and no price for each vendor, so the best buyer is found by noting what you were paid. Vendors of the Outer Ramparts and of the Cauldron are both in the list.`),
+      rows.length ? h('ul', { class: 'drops price-list' }, rows) : h('p', { class: 'muted price-none' }, 'Nobody has noted a sale of this item yet.'),
+      form,
+    );
+  };
+  render();
+  priceBlock = { item, root, render };
+  return root;
+}
+
 /* ----------------------------------------------------------- vendor page */
 
 // ctx: { onBack(), backLabel }
 export function renderVendorPage(root, id, ctx) {
   const v = vendorOf(id);
   const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), ctx.backLabel || 'Back');
-  const bar = h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox()));
+  const bar = h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, pageSearch()));
   if (!v) {
     setKids(root, bar, h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'There is no vendor with that name.')));
     return null;
@@ -416,7 +509,7 @@ export function renderVendorPage(root, id, ctx) {
             'div',
             { class: 'plate-main' },
             h('span', { class: 'seal big', 'aria-hidden': 'true' }, v.n.replace(/^The /, '').slice(0, 1)),
-            h('div', { class: 'page-titles' }, h('p', { class: 'page-kind' }, h('span', null, v.role || 'Vendor'), h('span', null, 'The Chateau')), h('h1', { class: v.n.length > 22 ? 'long' : v.n.length > 12 ? 'mid' : '' }, v.n), opens ? h('p', { class: 'quest-locked' }, 'The shop ', opens) : null),
+            h('div', { class: 'page-titles' }, h('p', { class: 'page-kind' }, h('span', null, v.role || 'Vendor'), h('span', null, v.at ? `${v.at}, the Chateau` : 'The Chateau')), h('h1', { class: v.n.length > 22 ? 'long' : v.n.length > 12 ? 'mid' : '' }, v.n), opens ? h('p', { class: 'quest-locked' }, 'The shop ', opens) : null),
           ),
           h('dl', { class: 'hero-facts' }, facts.map(([label, value, hint]) => h('div', { class: 'fact' }, h('dt', null, label), h('dd', null, value), h('small', null, hint)))),
         ),

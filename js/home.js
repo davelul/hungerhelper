@@ -17,6 +17,7 @@ export function focusHomeSearch() {
 const wordsOf = (text) => text.toLowerCase().split(/\s+/).filter(Boolean);
 const plural = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const seal = (name) => h('span', { class: 'seal', 'aria-hidden': 'true' }, name.replace(/^The /, '').slice(0, 1));
+const sectionMark = (name) => h('span', { class: 'seal section-seal', 'aria-hidden': 'true' }, icon(name, 15));
 const QUEST_KIND = { story: 'Story quest', daily: 'Daily quest', weekly: 'Weekly quest', monthly: 'Monthly quest' };
 
 // Names that are the query come first, then names that start with it, then the rest by length.
@@ -93,20 +94,27 @@ export function renderHomePage(root, ctx) {
       words,
     ).map((v) => hit({ href: vendorHref(v), mark: seal(v.n), title: v.n, sub: [v.role, plural(v.it.length, 'ware', 'wares')].filter(Boolean).join(' · ') }));
     const types = ctx.types(words).map(({ cat, n, kind }) =>
+      // A type the game files know has a page of its own; the others open the map with only that type shown.
       hit({
-        onclick: () => ctx.onShowType(cat),
+        ...(ctx.typeHref(cat) ? { href: ctx.typeHref(cat) } : { onclick: () => ctx.onShowType(cat), go: 'pin' }),
         mark: ctx.typeIcon(cat),
         title: cat.name,
         sub: `${kind} · ${n ? `${n} on the map` : 'not placed on a map yet'}`,
-        go: 'pin',
       }),
     );
     const points = ctx.points(words).map((p) => hit({ href: p.href, mark: ctx.typeIcon(p.cat), title: p.name, sub: p.where, go: 'pin' }));
-    const total = items.length + quests.length + vendors.length + types.length + points.length;
+    // The sections themselves answer to their names, so "schema" leads to the Schemas page first.
+    const sections = [
+      { href: '#/schemas', mark: sectionMark('schema'), title: 'Schemas', sub: 'Section · every cosmetic Schema and where to hunt for it', words: 'schemas cosmetics skins appearance' },
+      { href: '#/quests', mark: sectionMark('ledger'), title: 'Quests', sub: 'Section · what every quest asks for', words: 'quests' },
+    ]
+      .filter((s) => words.every((w) => s.words.split(' ').some((x) => x.startsWith(w))))
+      .map((s) => hit(s));
+    const total = sections.length + items.length + quests.length + vendors.length + types.length + points.length;
     setKids(
       results,
       total
-        ? [group('items', 'Items', items), group('quests', 'Quests', quests), group('vendors', 'Vendors', vendors), group('types', 'Containers and enemies', types), group('points', 'Points on the maps', points)]
+        ? [group('sections', 'Sections', sections), group('items', 'Items', items), group('quests', 'Quests', quests), group('vendors', 'Vendors', vendors), group('types', 'Containers and enemies', types), group('points', 'Points on the maps', points)]
         : h('p', { class: 'muted home-none' }, `Nothing is called “${query.trim()}”. Try one word, or the start of a name.`),
     );
   };
@@ -176,6 +184,13 @@ export function renderHomePage(root, ctx) {
           icon('ledger', 20),
           h('span', { class: 'home-card-text' }, h('strong', null, 'Quests'), h('span', null, 'What every quest asks for, what you still lack, and how the quests follow each other.')),
           h('span', { class: 'home-card-fig' }, h('b', null, left ? left.toLocaleString('en') : String(allQuests().length)), h('small', null, left ? (left === 1 ? 'item to find' : 'items to find') : `quests, ${story} of them story`)),
+        ),
+        h(
+          'a',
+          { class: 'home-card', href: '#/schemas' },
+          icon('schema', 20),
+          h('span', { class: 'home-card-text' }, h('strong', null, 'Schemas'), h('span', null, 'Every cosmetic Schema, the look it unlocks and the best place to hunt for it.')),
+          h('span', { class: 'home-card-fig' }, h('b', null, String(catalogue.items.filter((i) => i.t === 'Schema').length)), h('small', null, 'schemas in the game')),
         ),
         h(
           'button',
