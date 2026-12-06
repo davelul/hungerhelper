@@ -5225,7 +5225,7 @@ small .quest-link:hover {
 
 /* outside the map the stage behind a page rests, and the menu holds only the sections: the maps, the search of the
    map and the legend belong to the map */
-body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-bar, #drawer, #drawer-resize, #map-switch) {
+body:not([data-view='map']) :is(#map, #zoom-controls, #legend-btn, #hint, #only-bar, #drawer, #drawer-resize, #map-switch, #view3d, #mode-3d, #v3-layers) {
   visibility: hidden;
 }
 
@@ -6735,3 +6735,266 @@ button.foot-link {
   flex: none;
 }
 
+
+/* ------------------------------------------------------------ the map in 3D */
+
+/* The model of the place takes the stage of the flat map; the tools around it stay where they are. */
+#view3d {
+  position: absolute;
+  inset: 0;
+  z-index: 880;
+  overflow: hidden;
+  background: radial-gradient(110% 85% at 50% 38%, #1a1815 0%, #110f0d 50%, #0b0a09 100%);
+}
+
+#view3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+body[data-mode='3d'] #map {
+  visibility: hidden;
+}
+
+#mode-3d {
+  position: absolute;
+  left: 16px;
+  bottom: 136px;
+  z-index: 900;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  width: 38px;
+  padding: 6px 0 5px;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font: 600 10.5px/1 var(--body);
+  letter-spacing: 0.12em;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+
+#mode-3d span {
+  padding-left: 0.12em;
+}
+
+#mode-3d:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#mode-3d[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+#mode-3d[hidden],
+#v3-layers[hidden] {
+  display: none;
+}
+
+/* what the model shows: three switches beside the zoom */
+#v3-layers {
+  position: absolute;
+  left: 66px;
+  bottom: 16px;
+  z-index: 900;
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+#v3-layers button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px 8px 9px;
+  background: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--faint);
+  font: 500 13px/1.2 var(--body);
+  white-space: nowrap;
+  transition: color 0.12s, background 0.12s;
+}
+
+#v3-layers button::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+#v3-layers button[aria-pressed='true'] {
+  color: var(--text);
+}
+
+#v3-layers button[aria-pressed='true']::before {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#v3-layers button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#v3-layers button.busy {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* the plate that waits while the models come in: paper, double rule, as the other plates of the site */
+.v3-load {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 268px;
+  padding: 22px 30px 18px;
+  transform: translate(-50%, -50%);
+  background: var(--paper);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(27, 24, 20, 0.6), inset 0 0 0 4px var(--paper), inset 0 0 0 5px rgba(27, 24, 20, 0.28), 0 30px 80px rgba(0, 0, 0, 0.6);
+  color: var(--paper-ink);
+  transition: opacity 0.5s;
+}
+
+.v3-load.done {
+  opacity: 0;
+}
+
+.v3-load strong {
+  font: 400 30px/1.05 var(--serif);
+  letter-spacing: 0.005em;
+}
+
+.v3-load em {
+  font: italic 400 16px/1.2 var(--serif);
+  color: var(--paper-muted);
+}
+
+.v3-bar {
+  width: 100%;
+  height: 1px;
+  margin: 14px 0 9px;
+  background: rgba(27, 24, 20, 0.22);
+}
+
+.v3-bar i {
+  display: block;
+  width: 0;
+  height: 3px;
+  margin-top: -1px;
+  background: var(--paper-ink);
+  transition: width 0.2s linear;
+}
+
+.v3-figure {
+  font: 500 10.5px/1 var(--body);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--paper-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the name of the point under the pointer, as the labels of the flat map */
+.v3-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  max-width: 340px;
+  padding: 4px 10px 5px;
+  background: #f1eadb;
+  border: 1px solid rgba(27, 24, 20, 0.55);
+  border-radius: 3px;
+  box-shadow: 0 6px 16px rgba(30, 24, 14, 0.4);
+  color: var(--paper-ink);
+  font: 400 15px/1.2 var(--serif);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.v3-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 2;
+  padding: 9px 16px;
+  transform: translateX(-50%);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font-size: 13.5px;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: v3-hint 7s both;
+}
+
+@keyframes v3-hint {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  8%,
+  86% {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  #mode-3d {
+    left: 12px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    grid-auto-flow: column;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    height: 44px;
+    padding: 0 14px 0 12px;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  #v3-layers {
+    left: 50%;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+  }
+
+  main:has(#drawer:not([hidden])) :is(#mode-3d, #v3-layers) {
+    display: none;
+  }
+
+  .v3-hint {
+    bottom: calc(128px + env(safe-area-inset-bottom));
+    white-space: normal;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    text-align: center;
+  }
+
+  .v3-load {
+    min-width: 0;
+    width: min(300px, calc(100% - 40px));
+  }
+}

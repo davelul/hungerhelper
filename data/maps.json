@@ -1,5 +1,5 @@
 [
-  {"id": "sarlat-farm", "name": "Sarlat Farm", "image": "maps/sarlat-farm.webp", "thumb": "maps/thumbs/sarlat-farm.webp", "width": 2041, "height": 2046},
-  {"id": "jacques-bridge", "name": "Jacques Bridge", "image": "maps/jacques-bridge.webp", "thumb": "maps/thumbs/jacques-bridge.webp", "width": 2044, "height": 2046},
-  {"id": "sombre-forest", "name": "Sombre Forest", "image": "maps/sombre-forest.webp", "thumb": "maps/thumbs/sombre-forest.webp", "width": 2043, "height": 2047}
+  {"id": "sarlat-farm", "name": "Sarlat Farm", "image": "maps/sarlat-farm.webp", "thumb": "maps/thumbs/sarlat-farm.webp", "width": 2041, "height": 2046, "world": {"o": 0, "k": 0.020453, "cx": 1434.1, "cy": 876.0}, "scene": "data/3d/sarlat-farm", "sceneSizes": {"base": 1173684, "built": 4425096, "ground": 1512128, "plants": 4201672, "props": 5830112, "water": 460028}},
+  {"id": "jacques-bridge", "name": "Jacques Bridge", "image": "maps/jacques-bridge.webp", "thumb": "maps/thumbs/jacques-bridge.webp", "width": 2044, "height": 2046, "world": {"o": 1, "k": 0.018044, "cx": 989.0, "cy": 625.9}},
+  {"id": "sombre-forest", "name": "Sombre Forest", "image": "maps/sombre-forest.webp", "thumb": "maps/thumbs/sombre-forest.webp", "width": 2043, "height": 2047, "world": {"o": 2, "k": 0.01518, "cx": 712.4, "cy": 758.7}}
 ]

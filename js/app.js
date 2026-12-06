@@ -443,10 +443,16 @@ function initMap() {
 
   $('#zoom-controls').addEventListener('click', (e) => {
     const action = e.target.closest('button')?.dataset.zoom;
+    if (three) {
+      if (action === 'fit') three.home();
+      else if (action) three.zoom(action === 'in' ? 1 : -1);
+      return;
+    }
     if (action === 'in') map.zoomIn();
     else if (action === 'out') map.zoomOut();
     else if (action === 'fit') fitMap(true, true);
   });
+  $('#mode-3d').addEventListener('click', toggle3d);
 }
 
 function updateZoomLimits() {
@@ -493,6 +499,8 @@ function updatePinScale() {
 
 function showMap(id) {
   const def = state.maps.find((m) => m.id === id) || state.maps[0];
+  const was3d = Boolean(three || threeJob) && def.id !== state.mapId;
+  if (was3d) close3d();
   state.mapId = def.id;
   localStorage.setItem('hh.map', def.id);
   mapSize = { w: def.width, h: def.height };
@@ -519,6 +527,11 @@ function showMap(id) {
   renderOnly();
   route.start = null;
   refreshRoute();
+  sync3d();
+  if (was3d) {
+    if (sceneDef()) open3d();
+    else toast(`${def.name} has no 3D map yet, so this is the flat one.`);
+  }
 }
 
 // How likely a point is to give an item: its spawn chance times the best loot chance noted or read from the game.
@@ -576,6 +589,7 @@ function syncPins() {
   const shown = visibleMarkers();
   gameShown = shown.filter((m) => m.game);
   placePins(shown.filter((m) => !m.game));
+  if (three) three.setSpots(spots3d(shown), state.selectedId);
 }
 
 // Which points are pins and which are dots. Called again when the map has moved, since that depends on the view.
@@ -646,6 +660,197 @@ function revealOnMap(latlng) {
     paddingBottomRight: [shown && !phone ? drawer.offsetWidth + 70 : 56, shown && phone ? drawer.offsetHeight + 40 : 56],
     duration: 0.35,
   });
+}
+
+/* ------------------------------------------------------------- the map in 3D */
+
+// The same sheet as a model of the place, built from the game's own meshes (js/view3d.js). It is fetched only when
+// somebody opens it. The points are the ones the map shows, standing at the height the level files give them.
+let three = null;
+let threeJob = null;
+let heights = null;
+const stage3d = $('#view3d');
+
+function sceneDef(id = state.mapId) {
+  const def = state.maps.find((m) => m.id === id);
+  return def && def.scene && def.world ? def : null;
+}
+
+function spots3d(shown = visibleMarkers()) {
+  const zs = (heights && heights.maps[state.mapId]) || [];
+  const game = [];
+  const out = [];
+  for (const m of shown) {
+    if (!m.game) continue;
+    const z = zs[Number(m.id.slice(m.id.lastIndexOf('-') + 1))] || 0;
+    game.push([m.x, m.y, z]);
+    out.push({ id: m.id, x: m.x, y: m.y, z, color: categoryOf(m).color });
+  }
+  // A point somebody placed has no height of its own: it takes the height of the nearest spot of the game.
+  let all = null;
+  for (const m of shown) {
+    if (m.game) continue;
+    if (!all) {
+      all = [];
+      for (const g of state.markers.values()) {
+        if (g.game && g.mapId === state.mapId) all.push([g.x, g.y, zs[Number(g.id.slice(g.id.lastIndexOf('-') + 1))] || 0]);
+      }
+    }
+    let z = 0;
+    let best = Infinity;
+    for (const g of all) {
+      const d = (g[0] - m.x) ** 2 + (g[1] - m.y) ** 2;
+      if (d < best) {
+        best = d;
+        z = g[2];
+      }
+    }
+    out.push({ id: m.id, x: m.x, y: m.y, z, color: categoryOf(m).color });
+  }
+  return out;
+}
+
+function sync3d() {
+  const def = sceneDef();
+  const on = Boolean(three || threeJob);
+  document.body.dataset.mode = on ? '3d' : '2d';
+  const btn = $('#mode-3d');
+  btn.hidden = !def;
+  btn.setAttribute('aria-pressed', String(on));
+  btn.title = on ? 'Back to the flat map' : 'See this map in 3D';
+  btn.querySelector('span').textContent = on ? '2D' : '3D';
+  stage3d.hidden = !on;
+  $('#v3-layers').hidden = !three;
+}
+
+const LAYERS_3D = [
+  ['built', 'Buildings'],
+  ['props', 'Objects'],
+  ['plants', 'Trees'],
+];
+function renderLayers3d() {
+  setKids(
+    $('#v3-layers'),
+    LAYERS_3D.map(([kind, name]) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          'aria-pressed': String(three.shown[kind]),
+          onclick: async (e) => {
+            const btn = e.currentTarget;
+            const on = btn.getAttribute('aria-pressed') !== 'true';
+            btn.setAttribute('aria-pressed', String(on));
+            btn.classList.add('busy');
+            try {
+              await three.show(kind, on);
+            } catch {
+              btn.setAttribute('aria-pressed', 'false');
+              toast('Could not read that part of the 3D map.', 'error');
+            }
+            btn.classList.remove('busy');
+          },
+        },
+        name,
+      ),
+    ),
+  );
+}
+
+async function open3d() {
+  const def = sceneDef();
+  if (!def || three || threeJob) return;
+  if (state.edit && !cancelEdit()) return;
+  closeContextMenu();
+  const mb = (n) => (n / 1048576).toFixed(1);
+  const bar = h('i');
+  const figure = h('span', { class: 'v3-figure' }, 'Fetching the models');
+  const plate = h('div', { class: 'v3-load', role: 'status' }, h('strong', null, def.name), h('em', null, 'in three dimensions'), h('div', { class: 'v3-bar' }, bar), figure);
+  const tip = h('div', { class: 'v3-tip', hidden: true });
+  stage3d.replaceChildren(plate, tip);
+  const light = window.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
+  const sizes = def.sceneSizes || {};
+  const job = (async () => {
+    const [{ createView3d }, z] = await Promise.all([import('./view3d.js'), heights || fetch('data/spots-z.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
+    heights = z || { maps: {} };
+    if (threeJob !== job) return null;
+    const first = ['base', 'ground', 'water', 'built', ...(light ? [] : ['props', 'plants'])];
+    const view = await createView3d(stage3d, {
+      def: { ...def, sceneBytes: first.reduce((sum, kind) => sum + (sizes[kind] || 0), 0) },
+      light,
+      onPick: (id) => {
+        if (state.edit) return;
+        tip.hidden = true;
+        if (id) select(id);
+        else if (state.selectedId) closeDrawer();
+      },
+      onHover: (spot, x, y) => {
+        const m = spot && state.markers.get(spot.id);
+        tip.hidden = !m || m.id === state.selectedId;
+        if (tip.hidden) return;
+        tip.textContent = pinLabel(m);
+        tip.style.transform = `translate(calc(${Math.round(x)}px - 50%), calc(${Math.round(y)}px - 100% - 16px))`;
+      },
+      onProgress: (bytes, of, done) => {
+        bar.style.width = `${of ? Math.min(100, (bytes / of) * 100) : 0}%`;
+        figure.textContent = done ? 'Ready' : of ? `${mb(bytes)} of ${mb(of)} MB` : `${mb(bytes)} MB`;
+      },
+    });
+    if (threeJob !== job) {
+      view.destroy();
+      return null;
+    }
+    three = view;
+    stage3d.view = view;
+    view.setSpots(spots3d(), state.selectedId);
+    renderLayers3d();
+    sync3d();
+    view.ready
+      .then(() => {
+        plate.classList.add('done');
+        setTimeout(() => plate.remove(), 600);
+        if (!sessionStorage.getItem('hh.3dhint')) {
+          sessionStorage.setItem('hh.3dhint', '1');
+          const hint = h('div', { class: 'v3-hint' }, light ? 'One finger moves, two fingers turn and zoom' : 'Drag to move · right-drag to turn · wheel to zoom');
+          stage3d.append(hint);
+          setTimeout(() => hint.remove(), 7000);
+        }
+      })
+      .catch(() => {
+        plate.remove();
+        toast('Some of the 3D map could not be read. Try again in a moment.', 'error');
+      });
+    return view;
+  })();
+  threeJob = job;
+  sync3d();
+  try {
+    await job;
+  } catch (err) {
+    if (threeJob === job) {
+      threeJob = null;
+      close3d();
+      toast(err && err.message === 'webgl' ? 'This browser cannot draw 3D here.' : 'The 3D map could not be opened.', 'error');
+    }
+    return;
+  }
+  if (threeJob === job) threeJob = null;
+  sync3d();
+}
+
+function close3d() {
+  threeJob = null;
+  if (three) three.destroy();
+  three = null;
+  stage3d.view = null;
+  stage3d.replaceChildren();
+  sync3d();
+  if (map) map.invalidateSize();
+}
+
+function toggle3d() {
+  if (three || threeJob) close3d();
+  else open3d();
 }
 
 /* -------------------------------------------------------------- sidebar */
@@ -1307,6 +1512,7 @@ function closeDrawer() {
   state.selectedId = null;
   drawer.hidden = true;
   drawer.replaceChildren();
+  if (three) three.select(null);
   if (was && was.game) syncPins();
   markSelected();
   renderResults();
@@ -1338,6 +1544,12 @@ function select(id, { fly = false } = {}) {
   renderResults();
   writeHash();
   const latlng = toLatLng(m.x, m.y);
+  if (three) {
+    // the same step in the model; the flat map follows without a show, so it is in place when 3D is left
+    three.select(id, { fly, right: window.innerWidth > 760 && !drawer.hidden ? drawer.offsetWidth : 0 });
+    map.setView(latlng, map.getZoom(), { animate: false });
+    return;
+  }
   if (fly) map.flyTo(latlng, Math.max(map.getZoom(), map.getMinZoom() + 1.6), { duration: 0.6 });
   else revealOnMap(latlng);
 }
@@ -3137,6 +3349,7 @@ function setView(view) {
   if (view !== 'item') hideItem();
   if (view !== 'quests' && view !== 'item') hideQuests();
   if (view === 'map' && was !== 'map' && map) map.invalidateSize();
+  if (three) three.pause(view !== 'map');
   syncNav();
 }
 
