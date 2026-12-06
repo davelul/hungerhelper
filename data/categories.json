@@ -1,7 +1,7 @@
 [
-  { "group": "Containers", "items": [
-    { "id": "chest", "name": "Chest", "icon": "🧰", "color": "#d9a441" },
-    { "id": "cabinet", "name": "Cabinet", "icon": "🗄️", "color": "#b98a5a" },
+  { "group": "Unidentified containers", "items": [
+    { "id": "chest", "name": "Unknown chest", "icon": "🧰", "color": "#d9a441" },
+    { "id": "cabinet", "name": "Unknown cabinet", "icon": "🗄️", "color": "#b98a5a" },
     { "id": "crate", "name": "Crate", "icon": "📦", "color": "#c7955b" },
     { "id": "barrel", "name": "Barrel", "icon": "🛢️", "color": "#a9763f" },
     { "id": "sack", "name": "Sack", "icon": "👜", "color": "#c9b28a" },
@@ -15,7 +15,7 @@
     { "id": "food", "name": "Food", "icon": "🥚", "color": "#e8dcc0" }
   ]},
   { "group": "Enemies", "items": [
-    { "id": "enemy", "name": "Enemy", "icon": "💀", "color": "#c95a4a" },
+    { "id": "enemy", "name": "Unknown enemy", "icon": "💀", "color": "#c95a4a" },
     { "id": "elite", "name": "Elite", "icon": "👹", "color": "#d9482f" },
     { "id": "boss", "name": "Boss", "icon": "👑", "color": "#e33b2e" }
   ]},

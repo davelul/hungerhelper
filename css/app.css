@@ -702,7 +702,7 @@ main:has(#drawer:not([hidden])) #zoom-controls {
 
 .menu-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
 }
 
@@ -1257,4 +1257,111 @@ dialog label {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ------------------------------------------------------- game loot data */
+
+#context-menu:has(.menu-search) {
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+}
+
+.menu-search,
+.loot-filter {
+  width: 100%;
+  padding: 7px 10px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.menu-search:focus,
+.loot-filter:focus {
+  border-color: var(--gold);
+  outline: none;
+}
+
+.menu-scroll {
+  min-height: 0;
+  max-height: min(60dvh, 480px);
+  margin-top: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.menu-grid button span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-note {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.loot-filter {
+  margin-bottom: 6px;
+}
+
+.game-loot li {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 5px 8px;
+}
+
+.game-loot .loot-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.game-loot .loot-name small {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rarity {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: #b8b2a6;
+  border-radius: 50%;
+}
+
+.rarity.r1 {
+  background: #6fbf73;
+}
+
+.rarity.r2 {
+  background: #5b9bd5;
+}
+
+.rarity.r3 {
+  background: #b07cd8;
+}
+
+.rarity.r4 {
+  background: #e0a030;
+}
+
+.rarity.r5 {
+  background: #e05a4a;
+}
+
+.type-result {
+  cursor: default;
+}
+
+.block > .link-btn {
+  margin-top: 6px;
 }

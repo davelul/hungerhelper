@@ -47,6 +47,7 @@ Points made in local mode can be moved over: Export in local mode, switch to sha
 
 - `data/maps.json` lists the maps and their image sizes. Map images live in `maps/`.
 - `data/categories.json` lists the point types, their icons and colours.
+- `data/loot.json` holds the container and enemy types with their loot tables, item chances and spawn chances. It is generated from the game's own data, so regenerate it after a game patch instead of editing it by hand. A type's `spawn` is the default for that type; a single spot in the game can differ.
 
 Positions are stored as fractions of the map image, so a map image can be replaced by a sharper one with the same framing without moving any points.
 

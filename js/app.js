@@ -31,7 +31,12 @@ function setKids(el, ...kids) {
   el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
 }
 
-const formatChance = (n) => `${Number(n.toFixed(2))}%`;
+function formatChance(n) {
+  if (n >= 10) return `${Number(n.toFixed(1))}%`;
+  if (n >= 0.1) return `${Number(n.toFixed(2))}%`;
+  if (n >= 0.001) return `${Number(n.toPrecision(2))}%`;
+  return n > 0 ? '<0.001%' : '0%';
+}
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -77,6 +82,7 @@ const state = {
   query: '',
   selectedId: null,
   edit: null,
+  showAllTypes: false,
 };
 
 let store;
@@ -97,6 +103,68 @@ const fromLatLng = (ll) => ({
   y: clamp(-ll.lat / mapSize.h, 0, 1),
 });
 
+/* ------------------------------------------------------------ game data */
+
+// Loot tables read from the game files, see data/loot.json.
+const game = { generated: '', rarities: [], items: [], tables: {}, always: {}, sources: {} };
+const gameLootCache = new Map();
+const gameItemsCache = new Map();
+const noGameItems = { rows: [], text: '' };
+
+// Chance of at least one of an item when a container holds between min and max items.
+function perOpening(p, min, max) {
+  let miss = 0;
+  for (let n = min; n <= max; n += 1) miss += (1 - p) ** n;
+  return (1 - miss / (max - min + 1)) * 100;
+}
+
+// One entry for each loot table a category uses.
+function gameLoot(cat) {
+  if (!cat || !cat.sources) return [];
+  if (!gameLootCache.has(cat.id)) {
+    const row = ([i], chance) => ({ item: game.items[i][0], rarity: game.items[i][1], kind: game.items[i][2], chance });
+    gameLootCache.set(
+      cat.id,
+      cat.sources
+        .filter((source) => game.sources[source])
+        .map((source) => {
+          const [table, min, max] = game.sources[source];
+          return {
+            table,
+            min,
+            max,
+            rows: (game.tables[table] || []).map((e) => row(e, perOpening(e[1], min, max))),
+            always: (game.always[table] || []).map((e) => row(e, e[1] * 100)),
+          };
+        }),
+    );
+  }
+  return gameLootCache.get(cat.id);
+}
+
+// Every item a category can hold, best chance first, for search.
+function gameItems(cat) {
+  if (!cat || !cat.sources) return noGameItems;
+  if (!gameItemsCache.has(cat.id)) {
+    const best = new Map();
+    for (const t of gameLoot(cat)) {
+      for (const r of [...t.always, ...t.rows]) {
+        if (!best.has(r.item) || best.get(r.item).chance < r.chance) best.set(r.item, r);
+      }
+    }
+    const rows = [...best.values()]
+      .sort((a, b) => b.chance - a.chance)
+      .map((r) => ({ ...r, lower: r.item.toLowerCase() }));
+    gameItemsCache.set(cat.id, { rows, text: rows.map((r) => r.lower).join('\n') });
+  }
+  return gameItemsCache.get(cat.id);
+}
+
+const gameDate = () =>
+  game.generated ? new Date(`${game.generated}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/ /g, '\u00a0') : '';
+
+const spawnOf = (m) => m.spawnChance ?? categoryOf(m).spawn ?? null;
+
 /* --------------------------------------------------------------- search */
 
 const tokensOf = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -106,12 +174,17 @@ function matchMarker(m, tokens) {
   const cat = categoryOf(m);
   const own = m.loot || [];
   const shared = state.categoryLoot[m.categoryId] || [];
-  const text = [m.title, m.notes, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item)]
+  const fromGame = gameItems(cat);
+  const text = [m.title, m.notes, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item), fromGame.text]
     .join('\n')
     .toLowerCase();
   if (!tokens.every((t) => text.includes(t))) return null;
   const isHit = (l) => tokens.some((t) => l.item.toLowerCase().includes(t));
-  return [...own.filter(isHit), ...shared.filter(isHit).map((l) => ({ ...l, shared: true }))];
+  return [
+    ...own.filter(isHit),
+    ...shared.filter(isHit).map((l) => ({ ...l, shared: true })),
+    ...fromGame.rows.filter((r) => tokens.some((t) => r.lower.includes(t))).map((r) => ({ item: r.item, chance: r.chance, shared: true })),
+  ].sort((a, b) => (b.chance ?? -1) - (a.chance ?? -1));
 }
 
 function visibleMarkers() {
@@ -213,7 +286,8 @@ function pinIcon(m) {
 
 function pinLabel(m) {
   const parts = [markerName(m)];
-  if (m.spawnChance !== null && m.spawnChance !== undefined) parts.push(formatChance(m.spawnChance));
+  const spawn = spawnOf(m);
+  if (spawn !== null) parts.push(formatChance(spawn));
   return parts.join(' · ');
 }
 
@@ -298,7 +372,8 @@ function renderFilters() {
   for (const m of state.markers.values()) {
     if (m.mapId === state.mapId) counts.set(m.categoryId, (counts.get(m.categoryId) || 0) + 1);
   }
-  const allIds = [...state.categories.keys()];
+  const used = new Set([...state.markers.values()].map((m) => m.categoryId));
+  const allIds = [...used];
   const setAll = (ids, show) => {
     for (const id of ids) show ? state.hidden.delete(id) : state.hidden.add(id);
     saveHidden();
@@ -315,7 +390,9 @@ function renderFilters() {
   );
 
   const groups = state.groups.map((group) => {
-    const ids = group.items.map((c) => c.id);
+    const items = group.items.filter((c) => used.has(c.id));
+    if (!items.length) return null;
+    const ids = items.map((c) => c.id);
     const anyShown = ids.some((id) => !state.hidden.has(id));
     return h(
       'div',
@@ -330,7 +407,7 @@ function renderFilters() {
         },
         group.group,
       ),
-      group.items.map((cat) =>
+      items.map((cat) =>
         h(
           'label',
           { class: `filter${state.hidden.has(cat.id) ? ' off' : ''}` },
@@ -347,9 +424,16 @@ function renderFilters() {
     );
   });
 
-  $('#filters').replaceChildren(head, ...groups);
+  setKids(
+    $('#filters'),
+    head,
+    groups,
+    used.size ? null : h('p', { class: 'muted' }, 'No points yet. Right-click the map to add the first one.'),
+  );
   $('#filters').classList.toggle('dimmed', Boolean(state.query.trim()));
 }
+
+const typesHeading = (n) => (n === 1 ? 'Drops from 1 type' : `Drops from ${n} types, best first`);
 
 function renderResults() {
   const box = $('#results');
@@ -399,6 +483,26 @@ function renderResults() {
     );
   });
 
+  const types = [];
+  for (const cat of state.categories.values()) {
+    const hit = gameItems(cat).rows.find((r) => tokens.every((t) => r.lower.includes(t) || cat.name.toLowerCase().includes(t)) && tokens.some((t) => r.lower.includes(t)));
+    if (hit) types.push({ cat, hit });
+  }
+  types.sort((a, b) => b.hit.chance - a.hit.chance || a.cat.name.localeCompare(b.cat.name));
+  const typeRows = (state.showAllTypes ? types : types.slice(0, 8)).map(({ cat, hit }) =>
+    h(
+      'div',
+      { class: 'result type-result' },
+      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      h(
+        'span',
+        { class: 'result-text' },
+        h('span', { class: 'result-title' }, cat.name),
+        h('span', { class: 'chips' }, h('span', { class: 'chip' }, `${hit.item} ${formatChance(hit.chance)}`)),
+      ),
+    ),
+  );
+
   const others = [...elsewhere].map(([mapId, count]) => {
     const def = state.maps.find((x) => x.id === mapId);
     return h(
@@ -423,6 +527,22 @@ function renderResults() {
     h('h2', null, here.length === 1 ? '1 match on this map' : `${here.length} matches on this map`),
     ...rows,
     others.length ? h('p', { class: 'elsewhere' }, 'Also found: ', others) : null,
+    types.length ? h('h2', { title: 'Chance of at least one each time you open or loot it, from the game files' }, typesHeading(types.length)) : null,
+    typeRows,
+    types.length > 8
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'link-btn',
+            onclick: () => {
+              state.showAllTypes = !state.showAllTypes;
+              renderResults();
+            },
+          },
+          state.showAllTypes ? 'Show fewer' : `Show all ${types.length}`,
+        )
+      : null,
   );
 }
 
@@ -480,12 +600,23 @@ function refreshKnownItems() {
   const names = new Set();
   for (const m of state.markers.values()) for (const l of m.loot || []) names.add(l.item);
   for (const list of Object.values(state.categoryLoot)) for (const l of list) names.add(l.item);
+  for (const item of game.items) names.add(item[0]);
   $('#known-items').replaceChildren(
     ...[...names].filter(Boolean).sort((a, b) => a.localeCompare(b)).map((n) => h('option', { value: n })),
   );
 }
 
 /* --------------------------------------------------------- context menu */
+
+const recentCategories = () =>
+  JSON.parse(localStorage.getItem('hh.recent') || '[]')
+    .map((id) => state.categories.get(id))
+    .filter(Boolean);
+
+function rememberCategory(id) {
+  const ids = [id, ...recentCategories().map((c) => c.id).filter((x) => x !== id)].slice(0, 6);
+  localStorage.setItem('hh.recent', JSON.stringify(ids));
+}
 
 function closeContextMenu() {
   $('#context-menu').hidden = true;
@@ -519,35 +650,57 @@ function onContextMenu(e) {
     );
   } else {
     const pos = fromLatLng(e.latlng);
-    menu.replaceChildren(
-      h('p', { class: 'menu-title' }, 'Add a point here'),
-      ...state.groups.map((group) =>
-        h(
-          'div',
-          { class: 'menu-group' },
-          h('p', { class: 'menu-group-title' }, group.group),
-          h(
-            'div',
-            { class: 'menu-grid' },
-            group.items.map((cat) =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  role: 'menuitem',
-                  onclick: () => {
-                    closeContextMenu();
-                    startNew(cat.id, pos);
-                  },
-                },
-                h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
-                h('span', null, cat.name),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    const list = h('div', { class: 'menu-scroll' });
+    const pick = (cat) => {
+      closeContextMenu();
+      startNew(cat.id, pos);
+    };
+    const typeButton = (cat) =>
+      h(
+        'button',
+        { type: 'button', role: 'menuitem', title: cat.name, onclick: () => pick(cat) },
+        h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+        h('span', null, cat.name),
+      );
+    const section = (title, items) =>
+      h('div', { class: 'menu-group' }, h('p', { class: 'menu-group-title' }, title), h('div', { class: 'menu-grid' }, items.map(typeButton)));
+    let firstMatch = null;
+    const renderList = (query) => {
+      const tokens = tokensOf(query);
+      const groups = state.groups
+        .map((group) => ({
+          title: group.group,
+          items: group.items.filter((cat) => tokens.every((t) => `${cat.name} ${group.group}`.toLowerCase().includes(t))),
+        }))
+        .filter((group) => group.items.length);
+      firstMatch = tokens.length && groups.length ? groups[0].items[0] : null;
+      const recent = tokens.length ? [] : recentCategories();
+      setKids(
+        list,
+        recent.length ? section('Recent', recent) : null,
+        groups.map((group) => section(group.title, group.items)),
+        groups.length ? null : h('p', { class: 'muted' }, 'No type matches.'),
+      );
+      list.scrollTop = 0;
+    };
+    const search = h('input', {
+      type: 'search',
+      class: 'menu-search',
+      placeholder: 'Search types, for example chest',
+      'aria-label': 'Search types',
+      oninput: (ev) => renderList(ev.target.value),
+      onkeydown: (ev) => {
+        if (ev.key === 'Enter' && firstMatch) {
+          ev.preventDefault();
+          pick(firstMatch);
+        }
+      },
+    });
+    renderList('');
+    menu.replaceChildren(h('p', { class: 'menu-title' }, 'Add a point here'), search, list);
+    placeMenu(menu, e.originalEvent);
+    if (window.matchMedia('(pointer: fine)').matches) search.focus({ preventScroll: true });
+    return;
   }
 
   placeMenu(menu, e.originalEvent);
@@ -692,6 +845,95 @@ function lootTable(title, list, tokens) {
   );
 }
 
+const itemCount = (min, max) => (min === max ? `${min} ${min === 1 ? 'item' : 'items'}` : `${min} to ${max} items`);
+
+// The loot a type holds according to the game files, with a filter and a short first view.
+function gameLootSection(cat, tokens) {
+  const tables = gameLoot(cat);
+  const intro =
+    tables.length > 1
+      ? h('p', { class: 'muted game-note' }, `A ${cat.name} has compartments that use ${tables.length} different loot tables.`)
+      : null;
+  return [intro, ...tables.map((t) => lootTableSection(t))];
+
+  function lootTableSection(t) {
+    const isHit = (r) => tokens.length > 0 && tokens.some((x) => r.item.toLowerCase().includes(x));
+    const hits = t.rows.filter(isHit);
+    const short = 12;
+    let showAll = false;
+    let filter = '';
+    const list = h('ul', { class: 'loot game-loot' });
+    const more = h('button', { type: 'button', class: 'link-btn' });
+    const line = (r, hit) =>
+      h(
+        'li',
+        { class: hit ? 'hit' : '' },
+        h('span', { class: `rarity r${r.rarity}`, title: game.rarities[r.rarity] || '' }),
+        h('span', { class: 'loot-name' }, r.item, r.kind ? h('small', null, r.kind) : null),
+        h('span', { class: 'loot-chance', title: r.chance > 0 ? `About 1 in ${Math.max(1, Math.round(100 / r.chance)).toLocaleString('en')}` : '' }, formatChance(r.chance)),
+      );
+    const render = () => {
+      const words = tokensOf(filter);
+      let rows = words.length ? t.rows.filter((r) => words.every((w) => `${r.item} ${r.kind} ${game.rarities[r.rarity]}`.toLowerCase().includes(w))) : t.rows;
+      if (!words.length && hits.length) rows = [...hits, ...rows.filter((r) => !isHit(r))];
+      const limit = showAll || words.length ? rows.length : Math.max(short, hits.length);
+      setKids(list, rows.slice(0, limit).map((r) => line(r, isHit(r))), rows.length ? null : h('li', { class: 'muted' }, 'No item matches.'));
+      more.hidden = Boolean(words.length) || t.rows.length <= limit && !showAll;
+      more.textContent = showAll ? 'Show fewer' : `Show all ${t.rows.length}`;
+    };
+    more.addEventListener('click', () => {
+      showAll = !showAll;
+      render();
+    });
+    render();
+    const verb = cat.enemy ? 'drops' : 'holds';
+    return h(
+      'section',
+      { class: 'block' },
+      h(
+        'h3',
+        { class: 'loot-head' },
+        h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `Drops from every ${cat.name}` : `Loot in every ${cat.name}`),
+        h('span', null, 'Chance'),
+      ),
+      h(
+        'p',
+        { class: 'muted game-note' },
+        `${cat.enemy ? 'Each one' : 'Each opening'} ${verb} ${itemCount(t.min, t.max)} out of ${t.rows.length} possible. The chance is for at least one. From the game files, ${gameDate()}.`,
+      ),
+      t.always.length
+        ? h(
+            'ul',
+            { class: 'loot game-loot' },
+            t.always.map((r) =>
+              h(
+                'li',
+                { class: 'hit' },
+                h('span', { class: `rarity r${r.rarity}` }),
+                h('span', { class: 'loot-name' }, r.item, h('small', null, 'Always')),
+                h('span', { class: 'loot-chance' }, formatChance(r.chance)),
+              ),
+            ),
+          )
+        : null,
+      t.rows.length > short
+        ? h('input', {
+            type: 'search',
+            class: 'loot-filter',
+            placeholder: 'Filter items, for example egg or rare',
+            'aria-label': 'Filter items',
+            oninput: (e) => {
+              filter = e.target.value;
+              render();
+            },
+          })
+        : null,
+      list,
+      more,
+    );
+  }
+}
+
 function renderView(m) {
   if (!m) {
     closeDrawer();
@@ -700,6 +942,9 @@ function renderView(m) {
   const cat = categoryOf(m);
   const tokens = tokensOf(state.query);
   const media = m.media || [];
+  const ownSpawn = m.spawnChance !== null && m.spawnChance !== undefined;
+  const spawn = spawnOf(m);
+  const fromGame = gameLoot(cat);
 
   drawer.hidden = false;
   drawer.replaceChildren(
@@ -707,19 +952,24 @@ function renderView(m) {
     h(
       'div',
       { class: 'drawer-body' },
-      m.spawnChance !== null && m.spawnChance !== undefined
+      spawn !== null
         ? h(
             'div',
             { class: 'stat' },
-            h('span', { class: 'stat-value' }, formatChance(m.spawnChance)),
-            h('span', { class: 'stat-label' }, 'chance that this spawns here'),
+            h('span', { class: 'stat-value' }, formatChance(spawn)),
+            h('span', { class: 'stat-label' }, ownSpawn ? 'chance that this spawns here' : `chance that a ${cat.name} spawns at one of its spots, from the game files`),
           )
         : null,
+      spawn === null && fromGame.length && !cat.enemy
+        ? h('p', { class: 'muted game-note' }, 'The game files set no spawn roll for this type, so it should always be there.')
+        : null,
+      cat.key ? h('p', { class: 'muted game-note' }, `🔑 The locked version opens with the ${cat.key}.`) : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
+      gameLootSection(cat, tokens),
       m.notes ? h('section', { class: 'block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
-      !media.length && !(m.loot || []).length && !m.notes && (m.spawnChance === null || m.spawnChance === undefined)
+      !media.length && !(m.loot || []).length && !m.notes && spawn === null && !fromGame.length
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
     ),
@@ -879,6 +1129,7 @@ function addLink(raw) {
 
 function startNew(categoryId, pos) {
   if (state.edit && !cancelEdit()) return;
+  rememberCategory(categoryId);
   state.selectedId = null;
   markSelected();
   beginEdit(
@@ -1055,8 +1306,26 @@ function renderEdit() {
     headSlot.replaceChildren(drawerHeader(cat, edit.isNew ? `New ${cat.name.toLowerCase()}` : `Edit ${markerName(edit.original)}`, 'Drag the pin to move it', cancelEdit));
   };
 
+  const spawnInput = h('input', {
+    type: 'number',
+    min: '0',
+    max: '100',
+    step: 'any',
+    value: m.spawnChance ?? '',
+    oninput: (e) => {
+      m.spawnChance = e.target.value === '' ? null : clamp(Number(e.target.value), 0, 100);
+      touch();
+    },
+  });
+
   const renderShared = () => {
     const cat = categoryOf(m);
+    const known = cat.spawn !== null && cat.spawn !== undefined;
+    spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatChance(cat.spawn)}` : 'Leave empty if unknown';
+    if (gameLoot(cat).length) {
+      sharedSlot.replaceChildren(h('p', { class: 'muted game-note' }, `Loot and chances for every ${cat.name} come from the game files.`));
+      return;
+    }
     sharedSlot.replaceChildren(
       h(
         'details',
@@ -1185,18 +1454,7 @@ function renderEdit() {
         'label',
         { class: 'field' },
         'Spawn chance at this spot (%)',
-        h('input', {
-          type: 'number',
-          min: '0',
-          max: '100',
-          step: 'any',
-          value: m.spawnChance ?? '',
-          placeholder: 'Leave empty if unknown',
-          oninput: (e) => {
-            m.spawnChance = e.target.value === '' ? null : clamp(Number(e.target.value), 0, 100);
-            touch();
-          },
-        }),
+        spawnInput,
       ),
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
@@ -1535,10 +1793,21 @@ function initGlobalEvents() {
 }
 
 async function boot() {
-  const [maps, groups] = await Promise.all([
+  const [maps, ownGroups, loot] = await Promise.all([
     fetch('data/maps.json').then((r) => r.json()),
     fetch('data/categories.json').then((r) => r.json()),
+    fetch('data/loot.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
   ]);
+  // Types read from the game files come first; a group with the same name is merged.
+  const gameGroups = loot ? loot.groups : [];
+  if (loot) Object.assign(game, { generated: loot.generated, rarities: loot.rarities, items: loot.items, tables: loot.tables, always: loot.always, sources: loot.sources });
+  const ownNames = new Set(ownGroups.map((g) => g.group));
+  const groups = [
+    ...gameGroups.filter((g) => !ownNames.has(g.group)),
+    ...ownGroups.map((g) => ({ ...g, items: [...(gameGroups.find((x) => x.group === g.group) || { items: [] }).items, ...g.items] })),
+  ];
   state.maps = maps;
   state.groups = groups;
   for (const group of groups) for (const cat of group.items) state.categories.set(cat.id, cat);
