@@ -1,7 +1,7 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
 import { h, setKids, icon, chance } from './dom.js';
 
-export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
+export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], questlines: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
 const byName = new Map();
 const uses = [];
@@ -36,7 +36,8 @@ export async function loadItems() {
   }
   for (const q of data.quests) {
     for (const [i, count] of q.rw) use(i).questReward.push({ q, count });
-    for (const s of q.st) for (const [i, count] of s.it) use(i).questNeed.push({ q, s, count });
+    // Only what a quest asks you to bring counts as a need, not what you pick up on the way.
+    for (const s of q.ob) if (s.k === 'fetch' || s.k === 'deposit') for (const [i, count] of s.it || []) use(i).questNeed.push({ q, s, count });
   }
   for (const c of data.cosmetics) {
     for (const [i, count] of c.c) use(i).cosmetics.push({ c, count });
@@ -216,12 +217,12 @@ export function searchItems(words, limit) {
 
 // The game writes names as "Maker - Thing"; set them with a proper dash.
 const dash = (s) => String(s).replace(/ - /g, ' \u2013 ');
-const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
+const questRef = (q) => [h('a', { class: 'quest-link', href: `#/quest/${encodeURIComponent(q.id)}` }, q.n), h('small', null, ` ${q.npc}${q.k === 'story' ? '' : `, ${q.k}`}`)];
 
 // ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
-  const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), 'Back to the map');
+  const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), ctx.backLabel || 'Back to the map');
   const mark = () => h('a', { class: 'page-mark', href: '#/', 'aria-label': 'Hunger Helper, back to the map', onclick: (e) => { e.preventDefault(); ctx.onBack(); } }, 'Hunger ', h('em', null, 'Helper'));
   const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, mark(), searchBox()));
   if (!item) {
@@ -254,7 +255,7 @@ export function renderItemPage(root, id, ctx) {
       ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('ul', { class: 'people' }, u.vendors.map((v) => h('li', null, h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)), h('span', { class: 'person' }, v.n, v.role ? h('small', null, v.role) : null)))))
       : null,
     u.questReward.length
-      ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, h('strong', null, q.n), ` (${q.npc}${q.m ? ', monthly' : ''})`))))
+      ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, questRef(q)))))
       : null,
     u.unlockedBy.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocked by'), h('div', { class: 'refs' }, u.unlockedBy.map((i) => ref(i)))) : null,
     u.cost ? h('div', { class: 'sub' }, h('h3', null, 'Costs'), h('div', { class: 'refs' }, u.cost.map(([i, c]) => ref(i, c)))) : null,
@@ -270,7 +271,7 @@ export function renderItemPage(root, id, ctx) {
     u.teaches.length ? h('div', { class: 'sub wide' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
     u.unlocks.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocks'), h('div', { class: 'refs' }, u.unlocks.map((i) => ref(i)))) : null,
     u.questNeed.length
-      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t.replace(/(\d)x\b/g, '$1\u00d7'), h('small', null, ` ${questName(q)}`)))))
+      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, count }) => h('li', null, `${times(count)} for `, questRef(q)))))
       : null,
     opens.length || keyPoints
       ? h(

@@ -15,6 +15,7 @@ Not affiliated with or endorsed by GOOD FUN CORPORATION. Map artwork belongs to 
 - Enemy spawns: a point of the type "Enemy spawn" lists which enemies can appear there and shows what each of them drops.
 - A legend with a filter per type, and a link you can copy for any point.
 - A route planner and a page per item (see below).
+- Quests: every quest in the game, one list of everything the open quests still ask for with how many you hold and how many are missing, a tick per quest, the quest lines in order, and a page per quest that gathers the map points placed for it.
 
 ## Running it
 
@@ -43,6 +44,10 @@ On GitHub Pages the site is deployed by `.github/workflows/pages.yml` on every p
 4. Under Authentication > Sign In / Providers, turn off "Allow new users to sign up".
 5. Copy the Project URL and the publishable (anon) key from Project Settings > API into `js/config.js`.
 
+### Pictures and speed
+
+The map itself never loads a picture: a point's screenshots are fetched when the point is opened. On upload a picture is scaled down to at most 2048 px and saved as WebP, and a 480 px thumbnail is saved beside it (`<id>.t.webp`); panels and quest pages show the thumbnail and the full picture opens on a click. A clip gets a still frame as its thumbnail. Pictures uploaded before thumbnails existed show the full picture in their place. Long clips are better added as a link (YouTube and the like) than uploaded: the free Supabase plan holds 1 GB of files.
+
 Points made in local mode can be moved over: Export in local mode, switch to shared mode, sign in, Import.
 
 ## Changing the content
@@ -53,6 +58,8 @@ Points made in local mode can be moved over: Export in local mode, switch to sha
 - `data/items.json` lists every item with its description, rarity, base value and picture, plus the recipes, quests, cosmetics, shops and gathering spots that use it. `icons/` holds the item pictures. Both are generated from the game's own data, like `loot.json`. A type's `img` names the picture shown on the map; the game has no picture of a container, so a type borrows the picture of an item that fits it.
 - An item has its own page at `#/item/<id>`, for example `#/item/bronze-key`.
 - A type with `locked` (doors, dungeon entrances) asks for the key it needs, and a type with `spawnPoint` (Enemy spawn) asks which enemies appear there. Both are kept with the point, next to its media, so they need no change to the database.
+- Quests (`js/quests.js`) live at `#/quests` and `#/quest/<id>`, for example `#/quest/louis-q02`. `data/items.json` holds them as `quests` (giver, name, kind, journal text, steps in order with the items each asks for, reward, the quests that must come first) and `questlines` (the story quests of a giver in order). Ticks and counts are kept in the browser only (`localStorage`, key `hh.quests`), so each person has their own. Ticking a quest takes what it asks for off the counts; removing the tick gives it back. Which quest opens which, the reward and what is handed over on accepting come from fields without a name in the game files, so the site calls them likely.
+- A point can belong to a quest ("Part of a quest" in the form, or "Add a marker for this quest" on the quest's page). The quest id is kept with the point, next to its media, like the key and the enemies.
 - The route planner (`js/route.js`) takes a list of items, picks the placed points on the current map that can hold them (spawn chance times loot chance) and orders them into the shortest straight-line walk.
 
 Positions are stored as fractions of the map image, so a map image can be replaced by a sharper one with the same framing without moving any points.

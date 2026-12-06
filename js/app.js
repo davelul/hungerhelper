@@ -5,6 +5,7 @@ import './smooth-zoom.js';
 import { $, h, setKids, icon, chance } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeTagSide, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
+import { initQuests, questOf, questOptions, renderQuestsPage, renderQuestPage, missingCount } from './quests.js';
 
 /* -------------------------------------------------------------- helpers */
 
@@ -65,6 +66,10 @@ const state = {
   edit: null,
   showAllTypes: false,
   itemId: null,
+  // the quests overlay: null, 'list' or the id of the quest that is open
+  questPage: null,
+  // the quest that the next new point will belong to
+  questDraft: null,
 };
 const pageTitle = document.title;
 
@@ -217,7 +222,7 @@ function matchMarker(m, tokens) {
   const own = m.loot || [];
   const shared = state.categoryLoot[m.categoryId] || [];
   const fromGame = markerGameItems(m);
-  const meta = [m.title, m.notes, m.keyItem, cat.name, enemyNames(m)].join('\n').toLowerCase();
+  const meta = [m.title, m.notes, m.keyItem, cat.name, enemyNames(m), questOf(m.quest) ? questOf(m.quest).n : ''].join('\n').toLowerCase();
   const rest = tokens.filter((t) => !meta.includes(t));
   if (rest.length) {
     const loot = `${own.map((l) => l.item).join('\n')}\n${shared.map((l) => l.item).join('\n')}`.toLowerCase();
@@ -392,6 +397,7 @@ function pinLabel(m) {
   if (spawn !== null) parts.push(formatSpawn(spawn));
   if (m.keyItem) parts.push(m.keyItem);
   if (enemiesOf(m).length) parts.splice(1, 0, enemyNames(m));
+  if (questOf(m.quest)) parts.push(questOf(m.quest).n);
   return parts.join(' · ');
 }
 
@@ -684,13 +690,18 @@ function renderHint() {
   const def = state.maps.find((m) => m.id === state.mapId);
   const lines = [];
   if (def && def.placeholder) lines.push('This map image is a placeholder.');
-  if (empty && store.canEdit()) {
+  const draft = questOf(state.questDraft);
+  if (draft) {
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    lines.push(`${touch ? 'Long-press' : 'Right-click'} the spot that \u201c${draft.n}\u201d sends you to. Esc cancels.`);
+  } else if (empty && store.canEdit()) {
     const touch = window.matchMedia('(pointer: coarse)').matches;
     lines.push(`${touch ? 'Long-press' : 'Right-click'} the map to add your first point.`);
   } else if (empty) {
     lines.push('No points here yet. Sign in to add some.');
   }
   hint.hidden = !lines.length || Boolean(state.edit);
+  hint.classList.toggle('asks', Boolean(draft));
   hint.textContent = lines.join(' ');
 }
 
@@ -750,8 +761,9 @@ function refreshKnownItems() {
 
 /* --------------------------------------------------------- context menu */
 
+// A marker for a quest is most often of the type Quest, so that one comes first then.
 const recentCategories = () =>
-  JSON.parse(localStorage.getItem('hh.recent') || '[]')
+  [...new Set([...(state.questDraft ? ['quest'] : []), ...JSON.parse(localStorage.getItem('hh.recent') || '[]')])]
     .map((id) => state.categories.get(id))
     .filter(Boolean);
 
@@ -1220,6 +1232,7 @@ function renderView(m) {
   const spawn = spawnOf(m);
   const enemies = enemiesOf(m);
   const fromGame = cat.spawnPoint ? enemies.flatMap((e) => gameLoot(e)) : gameLoot(cat);
+  const quest = questOf(m.quest);
 
   // The short facts at the top: how often it is there, what it costs and how much it holds.
   const facts = [];
@@ -1249,6 +1262,7 @@ function renderView(m) {
       'div',
       { class: 'drawer-body' },
       facts.length ? h('dl', { class: 'facts' }, facts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
+      quest ? h('a', { class: 'quest-tag', href: `#/quest/${encodeURIComponent(quest.id)}` }, icon('ledger', 16), h('span', { class: 'quest-tag-text' }, h('small', null, `Quest \u00b7 ${quest.npc}`), h('strong', null, quest.n)), icon('next', 15)) : null,
       m.notes ? h('section', { class: 'block note-block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       cat.spawnNote && !ownSpawn ? h('p', { class: 'muted game-note' }, cat.spawnNote) : null,
       cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
@@ -1256,7 +1270,7 @@ function renderView(m) {
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Reported for every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
       cat.spawnPoint ? spawnSections(enemies, tokens) : gameLootSection(cat, tokens),
-      !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length && !cat.spawnPoint
+      !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && !quest && spawn === null && !fromGame.length && !cat.spawnPoint
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
     ),
@@ -1271,16 +1285,32 @@ async function mediaUrl(item) {
   return store.mediaUrl(item);
 }
 
+// The small picture of a file. Lists show this one, so the full file is fetched only when it is opened.
+async function thumbUrl(item) {
+  const pending = state.edit && state.edit.pending.get(item.id);
+  if (pending) return pending.thumbUrl || (item.kind === 'image' ? pending.url : '');
+  return store.thumbUrl(item);
+}
+
 function mediaThumb(item, onOpen) {
   const btn = h('button', { type: 'button', class: `thumb ${item.kind}`, onclick: onOpen, 'aria-label': `Open ${item.kind}` });
   if (item.kind === 'image') {
-    const img = h('img', { alt: '', loading: 'lazy' });
-    mediaUrl(item).then((url) => (img.src = url));
+    const img = h('img', { alt: '', loading: 'lazy', decoding: 'async' });
+    thumbUrl(item).then((url) => (img.src = url));
     btn.append(img);
   } else if (item.kind === 'video') {
-    const video = h('video', { muted: true, preload: 'metadata', playsInline: true });
-    mediaUrl(item).then((url) => (video.src = `${url}#t=0.1`));
-    btn.append(video, h('span', { class: 'play' }, icon('play', 22)));
+    const play = h('span', { class: 'play' }, icon('play', 22));
+    thumbUrl(item).then(async (poster) => {
+      if (poster) {
+        btn.prepend(h('img', { alt: '', loading: 'lazy', decoding: 'async', src: poster }));
+        return;
+      }
+      // An older clip without a poster: let the browser show its first frame.
+      const video = h('video', { muted: true, preload: 'metadata', playsInline: true });
+      video.src = `${await mediaUrl(item)}#t=0.1`;
+      btn.prepend(video);
+    });
+    btn.append(play);
   } else {
     const yt = youTubeId(item.src);
     if (yt) btn.append(h('img', { alt: '', loading: 'lazy', src: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` }), h('span', { class: 'play' }, icon('play', 22)));
@@ -1336,7 +1366,8 @@ function closeLightbox() {
   box.replaceChildren();
 }
 
-const MAX_IMAGE_EDGE = 2560;
+const MAX_IMAGE_EDGE = 2048;
+const THUMB_EDGE = 480;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 // Shrinks big screenshots and stores them as WebP to keep uploads small.
@@ -1349,12 +1380,54 @@ async function prepareImage(file) {
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.86));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.82));
     if (blob && (scale < 1 || blob.size < file.size)) return blob;
   } catch {
     /* keep the original file */
   }
   return file;
+}
+
+// Draws a picture or a video frame as a small WebP.
+function shrink(source, width, height) {
+  const scale = Math.min(1, THUMB_EDGE / Math.max(width, height, 1));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', 0.72));
+}
+
+// A thumbnail for a picture, or a still frame for a clip. Null when the browser cannot read the file.
+async function makeThumb(blob, kind) {
+  try {
+    if (kind === 'image') {
+      const bitmap = await createImageBitmap(blob);
+      return await shrink(bitmap, bitmap.width, bitmap.height);
+    }
+    if (kind !== 'video') return null;
+    return await new Promise((resolve) => {
+      const url = URL.createObjectURL(blob);
+      const video = document.createElement('video');
+      const done = (value) => {
+        clearTimeout(timer);
+        URL.revokeObjectURL(url);
+        resolve(value);
+      };
+      const timer = setTimeout(() => done(null), 5000);
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.onloadeddata = () => {
+        video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
+      };
+      video.onseeked = () => shrink(video, video.videoWidth, video.videoHeight).then(done, () => done(null));
+      video.onerror = () => done(null);
+      video.src = url;
+    });
+  } catch {
+    return null;
+  }
 }
 
 async function addFiles(files) {
@@ -1376,9 +1449,10 @@ async function addFiles(files) {
       toast(`${file.name} is not an image or a video.`, 'error');
       continue;
     }
+    const thumb = await makeThumb(blob, kind);
     if (!state.edit) return;
     const id = crypto.randomUUID();
-    state.edit.pending.set(id, { blob, url: URL.createObjectURL(blob) });
+    state.edit.pending.set(id, { blob, thumb, url: URL.createObjectURL(blob), thumbUrl: thumb ? URL.createObjectURL(thumb) : '' });
     state.edit.marker.media.push({ id, kind });
   }
   if (state.edit) state.edit.renderMedia();
@@ -1413,9 +1487,10 @@ function startNew(categoryId, pos) {
   state.selectedId = null;
   markSelected();
   beginEdit(
-    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, keyItem: null, enemies: [], notes: '', loot: [], media: [] },
+    { id: crypto.randomUUID(), mapId: state.mapId, x: pos.x, y: pos.y, categoryId, title: '', spawnChance: null, keyItem: null, enemies: [], quest: state.questDraft, notes: '', loot: [], media: [] },
     true,
   );
+  state.questDraft = null;
 }
 
 function startEdit(m) {
@@ -1704,6 +1779,23 @@ function renderEdit() {
     );
   };
 
+  const questField = h(
+    'label',
+    { class: 'field' },
+    'Part of a quest (optional)',
+    h(
+      'select',
+      {
+        onchange: (e) => {
+          m.quest = e.target.value || null;
+          touch();
+        },
+      },
+      h('option', { value: '' }, 'No quest'),
+      questOptions().map((g) => h('optgroup', { label: g.npc }, g.list.map((o) => h('option', { value: o.id, selected: o.id === m.quest }, o.name)))),
+    ),
+  );
+
   const renderShared = () => {
     const cat = categoryOf(m);
     renderKeys();
@@ -1841,6 +1933,7 @@ function renderEdit() {
       enemyField,
       h('label', { class: 'field' }, spawnLabel, spawnInput),
       keyField,
+      questField,
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
           'div',
@@ -1912,7 +2005,7 @@ async function saveEdit(button) {
     const media = [];
     for (const item of m.media) {
       const pending = edit.pending.get(item.id);
-      media.push(pending ? await store.uploadMedia(pending.blob, item.kind, m.id) : item);
+      media.push(pending ? await store.uploadMedia(pending.blob, item.kind, m.id, pending.thumb) : item);
     }
     const saved = await store.saveMarker({ ...m, title: m.title.trim(), notes: m.notes.trim(), loot: cleanLoot(m.loot), media });
     state.markers.set(saved.id, saved);
@@ -2006,9 +2099,16 @@ async function importData(file) {
       for (const item of Array.isArray(raw.media) ? raw.media : []) {
         if (typeof item.data === 'string' && item.data.startsWith('data:')) {
           const blob = await (await fetch(item.data)).blob();
-          media.push(await store.uploadMedia(blob, item.kind === 'video' ? 'video' : 'image', id));
+          const kind = item.kind === 'video' ? 'video' : 'image';
+          media.push(await store.uploadMedia(blob, kind, id, await makeThumb(blob, kind)));
         } else if (typeof item.src === 'string' && /^https?:\/\//.test(item.src)) {
-          media.push({ id: item.id || crypto.randomUUID(), kind: ['image', 'video', 'link'].includes(item.kind) ? item.kind : 'link', src: item.src, path: item.path });
+          media.push({
+            id: item.id || crypto.randomUUID(),
+            kind: ['image', 'video', 'link'].includes(item.kind) ? item.kind : 'link',
+            src: item.src,
+            path: item.path,
+            ...(typeof item.thumb === 'string' && /^https?:\/\//.test(item.thumb) ? { thumb: item.thumb, thumbPath: item.thumbPath } : {}),
+          });
         }
       }
       const saved = await store.saveMarker({
@@ -2021,6 +2121,7 @@ async function importData(file) {
         spawnChance: typeof raw.spawnChance === 'number' ? clamp(raw.spawnChance, 0, 100) : null,
         keyItem: typeof raw.keyItem === 'string' && raw.keyItem.trim() ? raw.keyItem.trim().slice(0, 80) : null,
         enemies: Array.isArray(raw.enemies) ? raw.enemies.filter((x) => typeof x === 'string').slice(0, 30) : [],
+        quest: typeof raw.quest === 'string' && questOf(raw.quest) ? raw.quest : null,
         notes: String(raw.notes || ''),
         loot: cleanLoot(Array.isArray(raw.loot) ? raw.loot : []),
         media,
@@ -2093,7 +2194,7 @@ function dropsOf(item) {
   return out.sort((a, b) => b.always - a.always || b.chance - a.chance || a.cat.name.localeCompare(b.cat.name));
 }
 
-function showItem(id) {
+function showItem(id, backTo) {
   const page = $('#item-page');
   closeContextMenu();
   const item = renderItemPage(page, id, {
@@ -2103,8 +2204,9 @@ function showItem(id) {
     typeIcon,
     formatChance,
     dateText: gameDate(),
+    backLabel: backTo ? 'Back to the quests' : 'Back to the map',
     onBack: () => {
-      location.hash = mapHash();
+      location.hash = backTo || mapHash();
     },
     onPlan: (it) => {
       planFor(it);
@@ -2131,8 +2233,73 @@ function hideItem() {
   if (map) map.invalidateSize();
 }
 
+// The quests overlay: the list of all quests, or one quest.
+let questListScroll = 0;
+function showQuests(id) {
+  const page = $('#quest-page');
+  closeContextMenu();
+  const wasList = state.questPage === 'list';
+  if (wasList && id) questListScroll = page.scrollTop;
+  const mapName = (mapId) => (state.maps.find((x) => x.id === mapId) || { name: mapId }).name;
+  const ctx = {
+    mapHref: mapHash,
+    toast,
+    canEdit: () => store.canEdit(),
+    points: (questId) =>
+      [...state.markers.values()]
+        .filter((m) => m.quest === questId)
+        .map((m) => ({ id: m.id, mapId: m.mapId, name: markerName(m), where: [mapName(m.mapId), m.mapId === state.mapId ? areaOf(m) : null].filter(Boolean).join(' \u00b7 '), icon: typeIcon(categoryOf(m)), notes: m.notes, media: m.media || [] })),
+    thumb: mediaThumb,
+    openMedia: openLightbox,
+    openPoint: (markerId) => {
+      const m = state.markers.get(markerId);
+      if (m) location.hash = `#/${m.mapId}/${m.id}`;
+    },
+    onShowOnMap: (q) => {
+      const first = [...state.markers.values()].find((m) => m.quest === q.id);
+      const search = $('#search');
+      search.value = q.n;
+      search.dispatchEvent(new Event('input'));
+      location.hash = first ? `#/${first.mapId}` : mapHash();
+    },
+    onAddMarker: (q) => {
+      state.questDraft = q.id;
+      state.selectedId = null;
+      location.hash = `#/${state.mapId}`;
+    },
+  };
+  if (id) {
+    const q = renderQuestPage(page, id, ctx);
+    document.title = `${q ? q.n : 'Quest'} \u00b7 Hunger Helper`;
+  } else {
+    renderQuestsPage(page, ctx);
+    document.title = 'Quests \u00b7 Hunger Helper';
+  }
+  state.questPage = id || 'list';
+  page.hidden = false;
+  page.scrollTop = id ? 0 : questListScroll;
+  if (!id) questListScroll = 0;
+}
+
+function hideQuests() {
+  if (!state.questPage) return;
+  state.questPage = null;
+  const page = $('#quest-page');
+  page.hidden = true;
+  page.replaceChildren();
+  document.title = pageTitle;
+  if (map) map.invalidateSize();
+  renderQuestsLink();
+}
+
+// The line under "Quests" in the sidebar says how much is still missing.
+function renderQuestsLink() {
+  const n = missingCount();
+  $('#quests-sub').textContent = n === null ? 'What every quest asks for' : n ? `${n.toLocaleString('en')} ${n === 1 ? 'item' : 'items'} still to find` : 'Nothing left to find';
+}
+
 function writeHash() {
-  if (state.itemId) return;
+  if (state.itemId || state.questPage) return;
   const next = `#/${state.mapId}${state.selectedId ? `/${state.selectedId}` : ''}`;
   if (location.hash !== next) history.replaceState(null, '', next);
 }
@@ -2142,13 +2309,31 @@ function readHash() {
   return { mapId, markerId };
 }
 
+let lastHash = '';
+let itemBackTo = '';
 function applyHash() {
   const { mapId, markerId } = readHash();
+  const from = lastHash;
+  lastHash = location.hash;
   if (mapId === 'item') {
-    showItem(decodeURIComponent(markerId || ''));
+    // An item opened from a quest goes back to that quest.
+    if (/^#\/quests?(\/|$)/.test(from)) itemBackTo = from;
+    else if (!from.startsWith('#/item/')) itemBackTo = '';
+    showItem(decodeURIComponent(markerId || ''), itemBackTo);
+    if (state.questPage) {
+      if (state.questPage === 'list') questListScroll = $('#quest-page').scrollTop;
+      $('#quest-page').hidden = true;
+    }
+    return;
+  }
+  if (mapId === 'quests' || mapId === 'quest') {
+    hideItem();
+    showQuests(mapId === 'quest' ? decodeURIComponent(markerId || '') : null);
     return;
   }
   hideItem();
+  hideQuests();
+  renderHint();
   if (state.edit) return;
   if (mapId && mapId !== state.mapId && state.maps.some((m) => m.id === mapId)) showMap(mapId);
   if (markerId && state.markers.has(markerId)) select(markerId, { fly: true });
@@ -2205,7 +2390,7 @@ function initGlobalEvents() {
       else if (e.key === 'ArrowRight') $('#lightbox').step(1);
       return;
     }
-    if (state.itemId && e.key !== 'Escape') return;
+    if ((state.itemId || state.questPage) && e.key !== 'Escape') return;
     if (e.key === '/' && !typing) {
       e.preventDefault();
       search.focus();
@@ -2213,7 +2398,16 @@ function initGlobalEvents() {
     } else if (e.key === 'Escape') {
       if ($('#signin').open) return;
       if (state.itemId) {
-        location.hash = mapHash();
+        location.hash = itemBackTo || mapHash();
+        return;
+      }
+      if (state.questPage) {
+        location.hash = state.questPage === 'list' ? mapHash() : '#/quests';
+        return;
+      }
+      if (state.questDraft && !state.edit) {
+        state.questDraft = null;
+        renderHint();
         return;
       }
       if (!$('#context-menu').hidden) closeContextMenu();
@@ -2315,6 +2509,8 @@ async function boot() {
 
   initMap();
   initSignIn();
+  initQuests();
+  renderQuestsLink();
   initGlobalEvents();
   initItemTips();
   initRoute({

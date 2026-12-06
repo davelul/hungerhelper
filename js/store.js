@@ -1,10 +1,11 @@
 // Storage for markers, shared category loot tables and media.
 // Two interchangeable backends: LocalStore (this browser only) and SupabaseStore (shared).
 //
-// Marker: { id, mapId, x, y, categoryId, title, spawnChance, keyItem, enemies, notes, loot, media, createdAt, updatedAt }
+// Marker: { id, mapId, x, y, categoryId, title, spawnChance, keyItem, enemies, quest, notes, loot, media, createdAt, updatedAt }
 //   x, y        position as a fraction (0..1) of the map image, from the top-left corner
 //   loot        [{ item, chance }]  chance is a percentage or null
-//   media       [{ id, kind: 'image' | 'video' | 'link', src?, blobId?, path? }]
+//   media       [{ id, kind: 'image' | 'video' | 'link', src?, blobId?, path?, thumb?, thumbId?, thumbPath? }]
+//               thumb is a small picture for lists; the full file is only fetched when someone opens it
 
 class Emitter {
   constructor() {
@@ -84,10 +85,22 @@ export class LocalStore extends Emitter {
     await this.run('kv', 'readwrite', (s) => s.put(all, 'categoryLoot'));
   }
 
-  async uploadMedia(blob, kind) {
+  async uploadMedia(blob, kind, _markerId, thumb) {
     const id = crypto.randomUUID();
     await this.run('media', 'readwrite', (s) => s.put({ id, blob }));
-    return { id, kind, blobId: id };
+    if (!thumb) return { id, kind, blobId: id };
+    await this.run('media', 'readwrite', (s) => s.put({ id: `${id}.t`, blob: thumb }));
+    return { id, kind, blobId: id, thumbId: `${id}.t` };
+  }
+
+  async thumbUrl(item) {
+    if (!item.thumbId) return item.kind === 'image' ? this.mediaUrl(item) : '';
+    if (this.urls.has(item.thumbId)) return this.urls.get(item.thumbId);
+    const row = await this.run('media', 'readonly', (s) => s.get(item.thumbId));
+    if (!row) return item.kind === 'image' ? this.mediaUrl(item) : '';
+    const url = URL.createObjectURL(row.blob);
+    this.urls.set(item.thumbId, url);
+    return url;
   }
 
   async mediaBlob(item) {
@@ -109,6 +122,7 @@ export class LocalStore extends Emitter {
   async deleteMedia(item) {
     if (!item.blobId) return;
     await this.run('media', 'readwrite', (s) => s.delete(item.blobId));
+    if (item.thumbId) await this.run('media', 'readwrite', (s) => s.delete(item.thumbId));
   }
 }
 
@@ -116,12 +130,13 @@ export class LocalStore extends Emitter {
 
 const BUCKET = 'media';
 
-// Extra fields of a point (the key it costs to open, the enemies of a spawn) travel as one { kind: 'meta' } entry in
+// Extra fields of a point (the key it costs to open, the enemies of a spawn, the quest it belongs to) travel as one { kind: 'meta' } entry in
 // the media column. That way a new field needs no change to the database.
 const metaOf = (m) => {
   const meta = {};
   if (m.keyItem) meta.keyItem = m.keyItem;
   if (m.enemies && m.enemies.length) meta.enemies = m.enemies;
+  if (m.quest) meta.quest = m.quest;
   return Object.keys(meta).length ? [{ kind: 'meta', ...meta }] : [];
 };
 const readMeta = (media) => (media || []).find((x) => x && x.kind === 'meta') || {};
@@ -153,6 +168,7 @@ const fromRow = (r) => ({
   media: realMedia(r.media),
   keyItem: readMeta(r.media).keyItem || null,
   enemies: Array.isArray(readMeta(r.media).enemies) ? readMeta(r.media).enemies : [],
+  quest: typeof readMeta(r.media).quest === 'string' ? readMeta(r.media).quest : null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -250,16 +266,30 @@ export class SupabaseStore extends Emitter {
     if (error) throw error;
   }
 
-  async uploadMedia(blob, kind, markerId) {
+  async uploadMedia(blob, kind, markerId, thumb) {
     const id = crypto.randomUUID();
+    const put = async (path, file) => {
+      const { error } = await this.sb.storage.from(BUCKET).upload(path, file, { contentType: file.type, cacheControl: '31536000' });
+      if (error) throw error;
+      return this.sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    };
     const ext = EXTENSIONS[blob.type] || (kind === 'video' ? 'mp4' : 'webp');
     const path = `${markerId}/${id}.${ext}`;
-    const { error } = await this.sb.storage
-      .from(BUCKET)
-      .upload(path, blob, { contentType: blob.type, cacheControl: '31536000' });
-    if (error) throw error;
-    const { data } = this.sb.storage.from(BUCKET).getPublicUrl(path);
-    return { id, kind, src: data.publicUrl, path };
+    const out = { id, kind, src: await put(path, blob), path };
+    if (thumb) {
+      // A missing thumbnail only costs speed, so it never stops the upload.
+      try {
+        out.thumbPath = `${markerId}/${id}.t.${EXTENSIONS[thumb.type] || 'webp'}`;
+        out.thumb = await put(out.thumbPath, thumb);
+      } catch {
+        delete out.thumbPath;
+      }
+    }
+    return out;
+  }
+
+  async thumbUrl(item) {
+    return item.thumb || (item.kind === 'image' ? item.src || '' : '');
   }
 
   async mediaBlob() {
@@ -272,7 +302,7 @@ export class SupabaseStore extends Emitter {
 
   async deleteMedia(item) {
     if (!item.path) return;
-    await this.sb.storage.from(BUCKET).remove([item.path]);
+    await this.sb.storage.from(BUCKET).remove([item.path, ...(item.thumbPath ? [item.thumbPath] : [])]);
   }
 }
 
