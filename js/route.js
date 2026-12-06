@@ -509,5 +509,4 @@ function render() {
 
 export function initRoute(context) {
   ctx = context;
-  $('#route-toggle').addEventListener('click', () => toggleRoute());
 }

@@ -3,9 +3,10 @@ import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
 import { $, h, setKids, icon, chance } from './dom.js';
-import { route, initRoute, refreshRoute, routeStep, routeTagSide, routeShowsAllPins, routeMapClick, planFor } from './route.js';
-import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
-import { initQuests, questOf, questOptions, renderQuestsPage, renderQuestPage, missingCount } from './quests.js';
+import { route, initRoute, refreshRoute, routeStep, routeTagSide, routeShowsAllPins, routeMapClick, planFor, toggleRoute } from './route.js';
+import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, renderVendorPage, vendorOf, searchItems } from './items.js';
+import { initQuests, questOf, questOptions, renderQuestsPage, renderQuestPage, missingCount, onProgress } from './quests.js';
+import { renderHomePage, focusHomeSearch } from './home.js';
 
 /* -------------------------------------------------------------- helpers */
 
@@ -65,8 +66,14 @@ const state = {
   selectedId: null,
   edit: null,
   showAllTypes: false,
+  // the section in front: 'home', 'map', 'quests', or 'item' for an item or a vendor
+  view: 'map',
+  // true once the points have been read from the store
+  loaded: false,
+  // a type picked on an item page or on Home: only its points are shown until the legend is used again
+  only: null,
   itemId: null,
-  // the quests overlay: null, 'list' or the id of the quest that is open
+  // the quests section: null, 'list' or the id of the quest that is open
   questPage: null,
   // the quest that the next new point will belong to
   questDraft: null,
@@ -238,6 +245,10 @@ function matchMarker(m, tokens) {
   return rest.length && !hits.length ? null : hits;
 }
 
+// A point is of a type when it was placed as that type, or is a spawn point of that enemy.
+const isOfType = (m, typeId) => m.categoryId === typeId || enemiesOf(m).some((c) => c.id === typeId);
+const typePoints = (cat) => [...state.markers.values()].filter((m) => isOfType(m, cat.id) && state.maps.some((x) => x.id === m.mapId));
+
 function visibleMarkers() {
   const tokens = tokensOf(state.query);
   const out = [];
@@ -250,9 +261,10 @@ function visibleMarkers() {
     }
     const editing = state.edit && state.edit.marker.id === m.id;
     if (!editing) {
+      if (state.only && !isOfType(m, state.only)) continue;
       if (tokens.length) {
         if (!matchMarker(m, tokens)) continue;
-      } else if (state.hidden.has(m.categoryId)) continue;
+      } else if (!state.only && state.hidden.has(m.categoryId)) continue;
     }
     out.push(m);
   }
@@ -328,6 +340,7 @@ function updatePinScale() {
 function showMap(id) {
   const def = state.maps.find((m) => m.id === id) || state.maps[0];
   state.mapId = def.id;
+  localStorage.setItem('hh.map', def.id);
   mapSize = { w: def.width, h: def.height };
   mapBounds = L.latLngBounds([[-def.height, 0], [0, def.width]]);
 
@@ -339,7 +352,7 @@ function showMap(id) {
   updateZoomLimits();
   map.setMaxBounds(mapBounds.pad(0.06));
   fitMap(false);
-  $('#topbar-map').textContent = def.name;
+  syncNav();
   updatePinScale();
 
   renderMapTabs();
@@ -347,6 +360,7 @@ function showMap(id) {
   renderResults();
   syncPins();
   renderHint();
+  renderOnly();
   route.start = null;
   refreshRoute();
 }
@@ -492,11 +506,17 @@ function renderFilters() {
   const used = new Set([...state.markers.values()].map((m) => m.categoryId));
   const allIds = [...used];
   const setAll = (ids, show) => {
+    // Any use of the legend ends the "only this type" view and goes back to the saved choices.
+    state.only = null;
     for (const id of ids) show ? state.hidden.delete(id) : state.hidden.add(id);
     saveHidden();
     renderFilters();
     syncPins();
+    renderOnly();
   };
+  const onlyCat = state.only ? state.categories.get(state.only) : null;
+  const onlyTypes = new Set(onlyCat ? typePoints(onlyCat).map((m) => m.categoryId) : []);
+  const isOff = (id) => (onlyCat ? !onlyTypes.has(id) : state.hidden.has(id));
 
   const head = h(
     'div',
@@ -511,7 +531,7 @@ function renderFilters() {
     const items = group.items.filter((c) => used.has(c.id));
     if (!items.length) return null;
     const ids = items.map((c) => c.id);
-    const anyShown = ids.some((id) => !state.hidden.has(id));
+    const anyShown = ids.some((id) => !isOff(id));
     return h(
       'div',
       { class: 'filter-group' },
@@ -530,16 +550,16 @@ function renderFilters() {
       items.map((cat) =>
         h(
           'label',
-          { class: `filter${state.hidden.has(cat.id) ? ' off' : ''}` },
+          { class: `filter${isOff(cat.id) ? ' off' : ''}` },
           h('input', {
             type: 'checkbox',
-            checked: !state.hidden.has(cat.id),
+            checked: !isOff(cat.id),
             onchange: (e) => setAll([cat.id], e.target.checked),
           }),
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
           (counts.get(cat.id) || 0) > 1 ? h('span', { class: 'filter-count' }, `\u00d7${counts.get(cat.id)}`) : null,
-          h('span', { class: 'filter-act', title: state.hidden.has(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(state.hidden.has(cat.id) ? 'eye-off' : 'eye', 15)),
+          h('span', { class: 'filter-act', title: isOff(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(isOff(cat.id) ? 'eye-off' : 'eye', 15)),
         ),
       ),
     );
@@ -548,6 +568,7 @@ function renderFilters() {
   setKids(
     $('#filters'),
     head,
+    onlyCat ? h('p', { class: 'only-note' }, typeIcon(onlyCat), h('span', { class: 'only-note-text' }, 'Only ', h('strong', null, onlyCat.name), ' is shown.'), h('button', { type: 'button', class: 'link-btn', onclick: clearOnly }, 'Show everything')) : null,
     groups,
     used.size ? null : h('p', { class: 'muted' }, 'No points yet. Right-click the map to add the first one.'),
     [...used].some((id) => (state.categories.get(id) || {}).size) ? h('p', { class: 'legend-note' }, 'A smaller or larger pin is the small or large kind of the same container.') : null,
@@ -700,9 +721,95 @@ function renderHint() {
   } else if (empty) {
     lines.push('No points here yet. Sign in to add some.');
   }
-  hint.hidden = !lines.length || Boolean(state.edit);
+  hint.hidden = !lines.length || Boolean(state.edit) || (Boolean(state.only) && !draft);
   hint.classList.toggle('asks', Boolean(draft));
   hint.textContent = lines.join(' ');
+  $('#only-bar').hidden = !state.only || Boolean(state.edit);
+}
+
+// "Only Chicken Coop" at the top of the map while one type is picked out, with the way back.
+function renderOnly() {
+  const bar = $('#only-bar');
+  const cat = state.only ? state.categories.get(state.only) : null;
+  if (!cat) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    return;
+  }
+  const points = typePoints(cat);
+  const here = points.filter((m) => m.mapId === state.mapId).length;
+  const others = state.maps
+    .filter((x) => x.id !== state.mapId)
+    .map((x) => ({ map: x, n: points.filter((m) => m.mapId === x.id).length }))
+    .filter((x) => x.n);
+  setKids(
+    bar,
+    typeIcon(cat),
+    h(
+      'span',
+      { class: 'only-text' },
+      h('strong', null, cat.name),
+      h('small', null, here ? `${here} on this map` : 'none on this map'),
+      others.map((o) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'only-map',
+            title: `Show ${cat.name} on ${o.map.name}`,
+            onclick: () => {
+              if (state.edit && !cancelEdit()) return;
+              closeDrawer();
+              showMap(o.map.id);
+              fitMap(false, true);
+              writeHash();
+            },
+          },
+          `${o.n} on ${o.map.name}`,
+        ),
+      ),
+    ),
+    h('button', { type: 'button', class: 'only-clear', onclick: clearOnly }, 'Show everything', icon('close', 14)),
+  );
+  bar.hidden = Boolean(state.edit);
+}
+
+function clearOnly() {
+  if (!state.only) return;
+  state.only = null;
+  renderFilters();
+  syncPins();
+  renderOnly();
+}
+
+// Opens the map with only one type shown, on the map that has it (the current one first).
+function showOnlyType(cat) {
+  const points = typePoints(cat);
+  if (!points.length) {
+    toast(`No ${cat.name} is placed on a map yet. Right-click a map to add one.`);
+    return;
+  }
+  if (state.edit && !cancelEdit()) return;
+  const count = (mapId) => points.filter((m) => m.mapId === mapId).length;
+  const target = count(state.mapId) ? state.mapId : [...state.maps].sort((a, b) => count(b.id) - count(a.id))[0].id;
+  state.only = cat.id;
+  state.questDraft = null;
+  const search = $('#search');
+  if (search.value) {
+    search.value = '';
+    state.query = '';
+  }
+  if (state.selectedId) closeDrawer();
+  if (route.open) toggleRoute(false);
+  if (target !== state.mapId) showMap(target);
+  else {
+    renderFilters();
+    renderResults();
+    syncPins();
+    renderOnly();
+  }
+  location.hash = `#/${target}`;
+  requestAnimationFrame(() => fitMap(false, true));
 }
 
 function renderStatus() {
@@ -2194,6 +2301,10 @@ function dropsOf(item) {
   return out.sort((a, b) => b.always - a.always || b.chance - a.chance || a.cat.name.localeCompare(b.cat.name));
 }
 
+// The label of the way back from an item or a vendor, from the page it was opened on.
+const backLabelFor = (hash) => (/^#\/quest\//.test(hash) ? 'Back to the quest' : /^#\/quests/.test(hash) ? 'Back to the quests' : isHomeHash(hash) ? 'Back to Home' : 'Back to the map');
+const isHomeHash = (hash) => /^#?\/?(home)?$/.test(hash || '');
+
 function showItem(id, backTo) {
   const page = $('#item-page');
   closeContextMenu();
@@ -2202,38 +2313,57 @@ function showItem(id, backTo) {
     opens: (it) => [...state.categories.values()].filter((cat) => cat.key === it.n),
     keyPoints: (it) => [...state.markers.values()].filter((m) => m.keyItem && m.keyItem.toLowerCase() === it.n.toLowerCase()).length,
     typeIcon,
+    typePoints: (cat) => typePoints(cat).length,
+    onShowType: showOnlyType,
     formatChance,
     dateText: gameDate(),
-    backLabel: backTo ? 'Back to the quests' : 'Back to the map',
+    backLabel: backLabelFor(backTo),
     onBack: () => {
-      location.hash = backTo || mapHash();
+      location.hash = backTo;
     },
     onPlan: (it) => {
       planFor(it);
       location.hash = mapHash();
     },
     onShowOnMap: (it) => {
+      state.only = null;
       const search = $('#search');
       search.value = it.n;
       search.dispatchEvent(new Event('input'));
+      renderOnly();
       location.hash = mapHash();
     },
   });
   state.itemId = id;
   page.hidden = false;
   page.scrollTop = 0;
-  document.title = `${item ? item.n : 'Item'} \u00b7 Hunger Helper`;
+  document.title = `${item ? item.n : 'Item'} · Hunger Helper`;
+}
+
+function showVendor(id, backTo) {
+  const page = $('#item-page');
+  closeContextMenu();
+  const v = renderVendorPage(page, id, {
+    backLabel: backLabelFor(backTo),
+    onBack: () => {
+      location.hash = backTo;
+    },
+  });
+  state.itemId = `vendor:${id}`;
+  page.hidden = false;
+  page.scrollTop = 0;
+  document.title = `${v ? v.n : 'Vendor'} · Hunger Helper`;
 }
 
 function hideItem() {
   if (!state.itemId) return;
   state.itemId = null;
-  $('#item-page').hidden = true;
-  document.title = pageTitle;
-  if (map) map.invalidateSize();
+  const page = $('#item-page');
+  page.hidden = true;
+  page.replaceChildren();
 }
 
-// The quests overlay: the list of all quests, or one quest.
+// The quests section: the list of all quests, or one quest.
 let questListScroll = 0;
 function showQuests(id) {
   const page = $('#quest-page');
@@ -2261,7 +2391,7 @@ function showQuests(id) {
             x: m.x,
             y: m.y,
             name: markerName(m),
-            where: [cat.name !== markerName(m) ? cat.name : null, mapName(m.mapId)].filter(Boolean).join(' \u00b7 '),
+            where: [cat.name !== markerName(m) ? cat.name : null, mapName(m.mapId)].filter(Boolean).join(' · '),
             notes: m.notes,
             media: m.media || [],
             key: m.keyItem ? { label: cat.locked ? 'Opens with' : 'Costs', node: h('span', { class: 'fact-key' }, key ? itemIcon(key) : icon('key', 16), itemLink(key, m.keyItem)) } : null,
@@ -2275,23 +2405,29 @@ function showQuests(id) {
     },
     onShowOnMap: (q) => {
       const first = [...state.markers.values()].find((m) => m.quest === q.id);
+      state.only = null;
       const search = $('#search');
       search.value = q.n;
       search.dispatchEvent(new Event('input'));
+      renderOnly();
       location.hash = first ? `#/${first.mapId}` : mapHash();
     },
     onAddMarker: (q) => {
       state.questDraft = q.id;
+      state.only = null;
       state.selectedId = null;
+      renderFilters();
+      syncPins();
+      renderOnly();
       location.hash = `#/${state.mapId}`;
     },
   };
   if (id) {
     const q = renderQuestPage(page, id, ctx);
-    document.title = `${q ? q.n : 'Quest'} \u00b7 Hunger Helper`;
+    document.title = `${q ? q.n : 'Quest'} · Hunger Helper`;
   } else {
     renderQuestsPage(page, ctx);
-    document.title = 'Quests \u00b7 Hunger Helper';
+    document.title = 'Quests · Hunger Helper';
   }
   state.questPage = id || 'list';
   page.hidden = false;
@@ -2305,21 +2441,78 @@ function hideQuests() {
   const page = $('#quest-page');
   page.hidden = true;
   page.replaceChildren();
-  document.title = pageTitle;
-  if (map) map.invalidateSize();
   renderQuestsLink();
 }
 
-// The line under "Quests" in the sidebar says how much is still missing.
+// The figure beside "Quests" in the menu: how many items are still missing.
 function renderQuestsLink() {
   const n = missingCount();
-  $('#quests-sub').textContent = n === null ? 'What every quest asks for' : n ? `${n.toLocaleString('en')} ${n === 1 ? 'item' : 'items'} still to find` : 'Nothing left to find';
+  const sub = $('#quests-sub');
+  sub.textContent = n ? `${n.toLocaleString('en')} to find` : '';
+  sub.title = n ? `${n.toLocaleString('en')} ${n === 1 ? 'item is' : 'items are'} still missing for your quests` : '';
+}
+
+// Home: one search over everything, and the ways into the sections.
+function showHome() {
+  const mapName = (mapId) => (state.maps.find((x) => x.id === mapId) || { name: mapId }).name;
+  renderHomePage($('#home-page'), {
+    // No figure until the points have loaded: "no points yet" would be wrong for a moment.
+    maps: () => state.maps.map((m) => ({ ...m, points: state.loaded ? [...state.markers.values()].filter((p) => p.mapId === m.id).length : null })),
+    // Container, enemy and place types whose name holds every word, the ones placed on a map first.
+    types: (words) =>
+      [...state.categories.values()]
+        .filter((cat) => words.every((w) => cat.name.toLowerCase().includes(w)))
+        .map((cat) => ({ cat, n: typePoints(cat).length, kind: cat.enemy ? 'Enemy' : cat.spawnPoint ? 'Spawn point' : (state.groups.find((g) => g.items.includes(cat)) || { group: 'Type' }).group }))
+        .sort((a, b) => (b.n > 0) - (a.n > 0) || a.cat.name.length - b.cat.name.length || a.cat.name.localeCompare(b.cat.name)),
+    // Points with a name or a note of their own that holds every word.
+    points: (words) =>
+      [...state.markers.values()]
+        .filter((m) => state.maps.some((x) => x.id === m.mapId) && (m.title || m.notes) && words.every((w) => `${m.title || ''}\n${m.notes || ''}`.toLowerCase().includes(w)))
+        .map((m) => ({ href: `#/${m.mapId}/${m.id}`, name: markerName(m), cat: categoryOf(m), where: [categoryOf(m).name !== markerName(m) ? categoryOf(m).name : null, mapName(m.mapId)].filter(Boolean).join(' · ') })),
+    typeIcon,
+    onShowType: showOnlyType,
+    onRoute: openRoute,
+  });
+}
+
+function openRoute() {
+  if (!route.open) toggleRoute(true);
+  if (state.view !== 'map') location.hash = mapHash();
+}
+
+// Marks the section in front in the menu and in the top bar of a phone.
+function syncNav() {
+  const section = state.view === 'item' ? (/^#\/quests?(\/|$)/.test(itemBackTo) ? 'quests' : isHomeHash(itemBackTo) ? 'home' : 'map') : state.view;
+  for (const [id, name] of [['nav-home', 'home'], ['nav-map', 'map'], ['quests-link', 'quests']]) {
+    const el = $(`#${id}`);
+    el.classList.toggle('active', section === name);
+    if (section === name) el.setAttribute('aria-current', 'page');
+    else el.removeAttribute('aria-current');
+  }
+  $('#nav-map').href = mapHash();
+  const def = state.maps.find((m) => m.id === state.mapId);
+  if (state.view === 'home') document.title = pageTitle;
+  else if (state.view === 'map') document.title = `${def ? def.name : 'Map'} \u00b7 Hunger Helper`;
+  $('#topbar-map').textContent = state.view === 'map' ? (def ? def.name : '') : state.view === 'home' ? 'Home' : state.view === 'quests' ? 'Quests' : state.itemId && state.itemId.startsWith('vendor:') ? 'Vendor' : 'Item';
+}
+
+function setView(view) {
+  const was = state.view;
+  state.view = view;
+  document.body.dataset.view = view;
+  $('#home-page').hidden = view !== 'home';
+  if (view !== 'item') hideItem();
+  if (view !== 'quests' && view !== 'item') hideQuests();
+  if (view === 'map' && was !== 'map' && map) map.invalidateSize();
+  syncNav();
 }
 
 function writeHash() {
-  if (state.itemId || state.questPage) return;
-  const next = `#/${state.mapId}${state.selectedId ? `/${state.selectedId}` : ''}`;
+  if (state.view !== 'map') return;
+  const next = mapHash();
   if (location.hash !== next) history.replaceState(null, '', next);
+  lastHash = next;
+  syncNav();
 }
 
 function readHash() {
@@ -2328,33 +2521,37 @@ function readHash() {
 }
 
 let lastHash = '';
-let itemBackTo = '';
+// Where "Back" on an item or a vendor leads: the page it was opened from.
+let itemBackTo = '#/';
 function applyHash() {
   const { mapId, markerId } = readHash();
   const from = lastHash;
   lastHash = location.hash;
-  if (mapId === 'item') {
-    // An item opened from a quest goes back to that quest.
-    if (/^#\/quests?(\/|$)/.test(from)) itemBackTo = from;
-    else if (!from.startsWith('#/item/')) itemBackTo = '';
-    showItem(decodeURIComponent(markerId || ''), itemBackTo);
-    if (state.questPage) {
-      if (state.questPage === 'list') questListScroll = $('#quest-page').scrollTop;
-      $('#quest-page').hidden = true;
-    }
+  if (mapId === 'item' || mapId === 'vendor') {
+    if (!/^#\/(item|vendor)\//.test(from)) itemBackTo = from || '#/';
+    if (state.questPage === 'list') questListScroll = $('#quest-page').scrollTop;
+    $('#quest-page').hidden = true;
+    if (mapId === 'item') showItem(decodeURIComponent(markerId || ''), itemBackTo);
+    else showVendor(decodeURIComponent(markerId || ''), itemBackTo);
+    setView('item');
     return;
   }
   if (mapId === 'quests' || mapId === 'quest') {
-    hideItem();
     showQuests(mapId === 'quest' ? decodeURIComponent(markerId || '') : null);
+    setView('quests');
     return;
   }
-  hideItem();
-  hideQuests();
+  if (!mapId || mapId === 'home') {
+    showHome();
+    setView('home');
+    return;
+  }
+  setView('map');
   renderHint();
   if (state.edit) return;
-  if (mapId && mapId !== state.mapId && state.maps.some((m) => m.id === mapId)) showMap(mapId);
+  if (mapId !== state.mapId && state.maps.some((m) => m.id === mapId)) showMap(mapId);
   if (markerId && state.markers.has(markerId)) select(markerId, { fly: true });
+  else if (mapId === 'map' || !state.maps.some((m) => m.id === mapId)) writeHash();
 }
 
 /* ----------------------------------------------------------------- boot */
@@ -2408,19 +2605,31 @@ function initGlobalEvents() {
       else if (e.key === 'ArrowRight') $('#lightbox').step(1);
       return;
     }
-    if ((state.itemId || state.questPage) && e.key !== 'Escape') return;
+    if (state.view === 'home') {
+      if (e.key === '/' && !typing) {
+        e.preventDefault();
+        focusHomeSearch();
+      }
+      return;
+    }
+    if (state.view !== 'map' && e.key !== 'Escape') return;
     if (e.key === '/' && !typing) {
       e.preventDefault();
       search.focus();
       search.select();
     } else if (e.key === 'Escape') {
       if ($('#signin').open) return;
-      if (state.itemId) {
-        location.hash = itemBackTo || mapHash();
+      if (state.view === 'item') {
+        location.hash = itemBackTo;
         return;
       }
-      if (state.questPage) {
-        location.hash = state.questPage === 'list' ? mapHash() : '#/quests';
+      if (state.view === 'quests') {
+        // The list is a section of its own; only a single quest has somewhere to go back to.
+        if (state.questPage !== 'list' && !typing) location.hash = '#/quests';
+        return;
+      }
+      if (state.only && !state.edit && !state.selectedId && $('#context-menu').hidden && !(document.activeElement === search && search.value)) {
+        clearOnly();
         return;
       }
       if (state.questDraft && !state.edit) {
@@ -2475,9 +2684,17 @@ function initGlobalEvents() {
     mapMenuWasOpen = !$('#context-menu').hidden;
   });
   $('#topbar-title').addEventListener('click', (e) => {
-    if (!mapMenuWasOpen) openMapMenu(e.currentTarget);
+    if (state.view !== 'map') toggleSidebar();
+    else if (!mapMenuWasOpen) openMapMenu(e.currentTarget);
   });
   $('#legend-btn').addEventListener('click', () => openSidebar(true));
+  // The menu: a section closes the phone menu behind it; the route planner lives in the menu, so it stays open.
+  for (const id of ['#nav-home', '#nav-map', '#quests-link']) $(id).addEventListener('click', closeSidebar);
+  document.querySelector('.brand').addEventListener('click', closeSidebar);
+  $('#route-toggle').addEventListener('click', () => {
+    if (state.view === 'map') toggleRoute();
+    else openRoute();
+  });
   $('#topbar-search').addEventListener('click', () => {
     openSidebar();
     setTimeout(() => $('#search').focus(), 250);
@@ -2520,6 +2737,15 @@ async function boot() {
     }
   }
 
+  // Home needs nothing from the store, so it is there before the points have loaded.
+  initQuests();
+  onProgress(renderQuestsLink);
+  renderQuestsLink();
+  if (isHomeHash(location.hash)) {
+    showHome();
+    setView('home');
+  }
+
   if (config.supabaseUrl && config.supabaseKey) await loadScript('vendor/supabase/supabase.js');
   store = createStore(config);
   await store.init();
@@ -2527,8 +2753,6 @@ async function boot() {
 
   initMap();
   initSignIn();
-  initQuests();
-  renderQuestsLink();
   initGlobalEvents();
   initItemTips();
   initRoute({
@@ -2550,13 +2774,16 @@ async function boot() {
   });
   renderStatus();
 
+  // The map in the address, else the one that was open last time.
   const { mapId } = readHash();
-  showMap(state.maps.some((m) => m.id === mapId) ? mapId : state.maps[0].id);
+  const lastMap = localStorage.getItem('hh.map');
+  showMap(state.maps.some((m) => m.id === mapId) ? mapId : state.maps.some((m) => m.id === lastMap) ? lastMap : state.maps[0].id);
 
   try {
     const [markers, categoryLoot] = await Promise.all([store.listMarkers(), store.getCategoryLoot()]);
     for (const m of markers) state.markers.set(m.id, adopt(m));
     state.categoryLoot = categoryLoot;
+    state.loaded = true;
   } catch (err) {
     console.error(err);
     toast(`Could not load points: ${err.message || err}`, 'error');

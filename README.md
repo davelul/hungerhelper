@@ -1,12 +1,15 @@
 # Hunger Helper
 
-An unofficial, fan-made interactive map for HUNGER by GOOD FUN CORPORATION.
+An unofficial, fan-made field atlas for HUNGER by GOOD FUN CORPORATION: interactive maps, every quest and what it asks for, and where each item is found.
 Mark containers, spawns, enemies and extraction points, record spawn rates, and attach screenshots or clips that show the exact spot.
 
 Not affiliated with or endorsed by GOOD FUN CORPORATION. Map artwork belongs to its owners.
 
 ## What it does
 
+The site has sections, listed in the menu on the left: Home, Map (with the route planner under it) and Quests.
+
+- Home (`#/`): one search over items, quests, vendors, container and enemy types and named points, and the ways into the sections.
 - Smooth, continuous zoom and pan on the in-game maps.
 - Right-click (long-press on touch) anywhere on a map to add a point and pick its type.
 - Each point can have a name, a spawn chance, a loot list with chances, screenshots, clips and notes.
@@ -15,6 +18,7 @@ Not affiliated with or endorsed by GOOD FUN CORPORATION. Map artwork belongs to 
 - Enemy spawns: a point of the type "Enemy spawn" lists which enemies can appear there and shows what each of them drops.
 - A legend with a filter per type, and a link you can copy for any point.
 - A route planner and a page per item (see below).
+- A vendor page per shop (`#/vendor/<id>`): what the shop can stock, each ware's share of the stock, and the quest that opens the shop.
 - Quests: every quest in the game, one list of everything the open quests still ask for with how many you hold and how many are missing, a tick per quest, the quest lines in order, and a page per quest that gathers the map points placed for it.
 
 ## Running it
@@ -56,7 +60,10 @@ Points made in local mode can be moved over: Export in local mode, switch to sha
 - `data/categories.json` lists the point types, their icons and colours.
 - `data/loot.json` holds the container and enemy types with their loot tables, item chances and spawn chances. It is generated from the game's own data, so regenerate it after a game patch instead of editing it by hand. A type's `spawn` is the default for that type; a single spot in the game can differ.
 - `data/items.json` lists every item with its description, rarity, base value and picture, plus the recipes, quests, cosmetics, shops and gathering spots that use it. `icons/` holds the item pictures. Both are generated from the game's own data, like `loot.json`. A type's `img` names the picture shown on the map; the game has no picture of a container, so a type borrows the picture of an item that fits it.
-- An item has its own page at `#/item/<id>`, for example `#/item/bronze-key`.
+- `data/maps.json` may give a map a `thumb`, a small copy of the image (560 px wide) for the tiles on Home, kept in `maps/thumbs/`.
+- An item has its own page at `#/item/<id>`, for example `#/item/bronze-key`. A container or enemy listed there is a button: it opens the map with only that type shown, until "Show everything" or any use of the legend.
+- Vendors are in `data/items.json` as `vendors`: `it` lists `[item, weight]` and `w` is the sum of the weights, so a ware's share is `weight / w`. The weight is a number without a name in the game files, so the site calls the share likely. `after` is the quest that opens the shop. The files tie no ware to a reputation level, and do not say how many wares a shop shows at a time.
+- Sections and addresses are handled in `js/app.js` (`applyHash`, `setView`): `#/` Home (`js/home.js`), `#/<map>` and `#/<map>/<point>` the map, `#/quests`, `#/quest/<id>`, `#/item/<id>`, `#/vendor/<id>`. The section in front is set as `data-view` on `body`. To add a section, add its entry to `#site-nav` in `index.html`, a `.page` element in `main`, and a branch in `applyHash`.
 - A type with `locked` (doors, dungeon entrances) asks for the key it needs, and a type with `spawnPoint` (Enemy spawn) asks which enemies appear there. Both are kept with the point, next to its media, so they need no change to the database.
 - Quests (`js/quests.js`) live at `#/quests` and `#/quest/<id>`, for example `#/quest/louis-q02`. `data/items.json` holds them as `quests` (giver, name, kind, journal text, steps in order with the items each asks for, reward, the quests that must come first) and `questlines` (the story quests of a giver in order). Ticks and counts are kept in the browser only (`localStorage`, key `hh.quests`), so each person has their own. Ticking a quest takes what it asks for off the counts; removing the tick gives it back. Which quest opens which, the reward and what is handed over on accepting come from fields without a name in the game files, so the site calls them likely.
 - A point can belong to a quest ("Part of a quest" in the form, or "Add a marker for this quest" on the quest's page). The quest's page then shows a cut of the map with a number per point, and under it each point's pictures, its note and the key it takes. The quest id is kept with the point, next to its media, like the key and the enemies.

@@ -13,7 +13,7 @@ const KINDS = [
 const KIND_NAME = Object.fromEntries(KINDS);
 const VERBS = { fetch: 'Bring', deposit: 'Deposit', go: 'Go to', find: 'Find', talk: 'Talk', kill: 'Kill', extract: 'Extract' };
 const TABS = [
-  ['need', 'Still needed'],
+  ['need', 'Items needed'],
   ['quests', 'Quests'],
   ['lines', 'Quest lines'],
 ];
@@ -42,12 +42,19 @@ function load() {
 
 export const progress = load();
 
+// The menu shows how much is missing, so it hears of every change.
+let onChange = null;
+export function onProgress(fn) {
+  onChange = fn;
+}
+
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(progress));
   } catch {
     /* a full or blocked store only loses the ticks */
   }
+  if (onChange) onChange();
 }
 
 /* --------------------------------------------------------------- index */
@@ -249,18 +256,8 @@ function tick(q, onChange) {
 
 const seal = (npc) => h('span', { class: 'seal', 'aria-hidden': 'true' }, npc.slice(0, 1));
 
-function bar(ctx, backLabel, backHref, search) {
-  return h(
-    'header',
-    { class: 'page-bar' },
-    h(
-      'div',
-      { class: 'page-bar-inner' },
-      h('a', { class: 'btn ghost back', href: backHref }, icon('back', 16), backLabel),
-      h('a', { class: 'page-mark', href: ctx.mapHref(), 'aria-label': 'Hunger Helper, back to the map' }, 'Hunger ', h('em', null, 'Helper')),
-      search || h('span'),
-    ),
-  );
+function bar(backLabel, backHref) {
+  return h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, h('a', { class: 'btn ghost back', href: backHref }, icon('back', 16), backLabel)));
 }
 
 function scopeChips(onChange) {
@@ -551,29 +548,32 @@ export function renderQuestsPage(root, ctx) {
       ),
     );
     setKids(tools, progress.tab === 'lines' ? null : scopeChips(renderTab));
+    find.hidden = progress.tab === 'lines';
+    const label = progress.tab === 'need' ? 'Search the items needed' : 'Search quests, givers and what they ask for';
+    findInput.placeholder = `${label}\u2026`;
+    findInput.setAttribute('aria-label', label);
     if (progress.tab === 'need') renderNeed();
     else if (progress.tab === 'quests') renderQuests();
     else renderLines();
     renderFacts();
   }
 
-  const search = h('div', { class: 'page-search' }, icon('search', 16), h('input', {
+  // The search sits above the list it narrows; the list alone is redrawn so the field keeps its focus.
+  const findInput = h('input', {
     type: 'search',
-    placeholder: 'Find a quest or an item…',
-    'aria-label': 'Find a quest or an item',
     autocomplete: 'off',
     spellcheck: false,
     oninput: (e) => {
       filter = e.target.value;
-      if (progress.tab === 'lines' && filter.trim()) progress.tab = 'quests';
-      renderTab();
+      if (progress.tab === 'need') renderNeed();
+      else if (progress.tab === 'quests') renderQuests();
     },
-  }));
+  });
+  const find = h('div', { class: 'page-search quest-find' }, icon('search', 16), findInput);
 
   const story = catalogue.quests.filter((q) => q.k === 'story').length;
   setKids(
     root,
-    bar(ctx, 'Back to the map', ctx.mapHref(), search),
     h(
       'div',
       { class: 'page-inner' },
@@ -598,7 +598,7 @@ export function renderQuestsPage(root, ctx) {
         ),
       ),
       catalogue.quests.length
-        ? [h('div', { class: 'quest-nav' }, tabs, tools), body, h('p', { class: 'muted page-foot' }, 'Ticks and counts are kept in this browser only. Ticking a quest takes the items it asks for off your counts. Quests, rewards and their order are read from the game files.')]
+        ? [h('div', { class: 'quest-nav' }, tabs, tools), find, body, h('p', { class: 'muted page-foot' }, 'Ticks and counts are kept in this browser only. Ticking a quest takes the items it asks for off your counts. Quests, rewards and their order are read from the game files.')]
         : h('p', { class: 'muted' }, 'The quest list could not be loaded.'),
     ),
   );
@@ -661,7 +661,7 @@ function miniMap(map, spots, lit, pick) {
 export function renderQuestPage(root, id, ctx) {
   const q = questOf(id);
   if (!q) {
-    setKids(root, bar(ctx, 'All quests', '#/quests'), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'There is no quest with that name.')));
+    setKids(root, bar('All quests', '#/quests'), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'There is no quest with that name.')));
     return null;
   }
   const render = () => {
@@ -674,19 +674,31 @@ export function renderQuestPage(root, id, ctx) {
     const locked = !isDone(q) && isLocked(q);
     const done = isDone(q);
 
-    const facts = [];
+    // A count typed on this page updates the figures in place, so the field being typed in is never redrawn.
+    const syncs = [];
+    const sync = () => {
+      for (const f of syncs) f();
+    };
+    const factsEl = h('dl', { class: 'hero-facts' });
     const collect = needs.filter((n) => !n.inQuest);
-    if (collect.length) {
-      const short = collect.reduce((n, x) => n + Math.max(0, x.count - haveOf(x.item)), 0);
-      facts.push(['To bring', String(collect.reduce((n, x) => n + x.count, 0)), done ? 'handed in' : short ? `${short} still missing` : 'you hold them all']);
-    }
-    facts.push(['Steps', String(q.ob.length + (q.end ? 1 : 0)), q.end ? 'the last one back at the Chateau' : 'in the journal']);
-    facts.push(['On the map', String(points.length), points.length === 1 ? 'marker placed' : 'markers placed']);
+    syncs.push(() => {
+      const facts = [];
+      if (collect.length) {
+        const short = collect.reduce((n, x) => n + Math.max(0, x.count - haveOf(x.item)), 0);
+        facts.push(['To bring', String(collect.reduce((n, x) => n + x.count, 0)), done ? 'handed in' : short ? `${short} still missing` : 'you hold them all']);
+      }
+      facts.push(['Steps', String(q.ob.length + (q.end ? 1 : 0)), q.end ? 'the last one back at the Chateau' : 'in the journal']);
+      facts.push(['On the map', String(points.length), points.length === 1 ? 'marker placed' : 'markers placed']);
+      setKids(factsEl, facts.map(([label, value, hint]) => h('div', { class: 'fact' }, h('dt', null, label), h('dd', null, value), h('small', null, hint))));
+    });
 
     const step = (o, n) => {
       const its = (o.it || []).map(([i, count]) => ({ item: catalogue.items[i], count }));
       const carry = o.k === 'fetch' || o.k === 'deposit';
-      return h(
+      const counted = carry && !o.q && !done && its.length > 0;
+      const readyLine = h('p', { class: 'step-ready', hidden: true }, icon('check', 16), 'You already have the items required');
+      const steppers = [];
+      const row = h(
         'li',
         { class: `step k-${o.k}` },
         h('span', { class: 'step-no' }, String(n + 1)),
@@ -707,15 +719,25 @@ export function renderQuestPage(root, id, ctx) {
                     itemIcon(item),
                     h('span', { class: 'qty' }, times(count)),
                     itemLink(item),
-                    carry && !o.q && !done ? [h('span', { class: 'step-have' }, 'have'), stepper(item, render)] : null,
+                    counted ? [h('span', { class: 'step-have' }, 'have'), steppers[steppers.push(stepper(item, sync)) - 1]] : null,
                     carry && o.q ? h('small', null, 'picked up on the way') : null,
                     !carry ? h('small', null, 'you get this here') : null,
                   ),
                 ),
               )
             : null,
+          readyLine,
         ),
       );
+      if (counted) {
+        syncs.push(() => {
+          const ready = its.every(({ item, count }) => haveOf(item) >= count);
+          row.classList.toggle('ready', ready);
+          readyLine.hidden = !ready;
+          for (const s of steppers) s.sync();
+        });
+      }
+      return row;
     };
 
     // A marker of this quest: its number, its pictures, then what was written on it and the key it takes.
@@ -747,7 +769,7 @@ export function renderQuestPage(root, id, ctx) {
 
     setKids(
       root,
-      bar(ctx, 'All quests', '#/quests'),
+      bar('All quests', '#/quests'),
       h(
         'div',
         { class: 'page-inner' },
@@ -789,7 +811,7 @@ export function renderQuestPage(root, id, ctx) {
                 points.length ? h('button', { type: 'button', class: 'btn on-paper', onclick: () => ctx.onShowOnMap(q) }, icon('pin', 16), 'Show on the map') : null,
               ),
             ),
-            h('dl', { class: 'hero-facts' }, facts.map(([label, value, hint]) => h('div', { class: 'fact' }, h('dt', null, label), h('dd', null, value), h('small', null, hint)))),
+            factsEl,
           ),
         ),
         h(
@@ -836,6 +858,7 @@ export function renderQuestPage(root, id, ctx) {
         h('p', { class: 'muted page-foot' }, 'Read from the game files. The reward, what is handed over at the start and which quest opens which come from fields without a name in the files, so treat them as likely, not certain.'),
       ),
     );
+    sync();
   };
   render();
   return q;

@@ -1,5 +1,5 @@
 [
-  {"id": "sarlat-farm", "name": "Sarlat Farm", "image": "maps/sarlat-farm.webp", "width": 2041, "height": 2046},
-  {"id": "jacques-bridge", "name": "Jacques Bridge", "image": "maps/jacques-bridge.webp", "width": 2044, "height": 2046},
-  {"id": "sombre-forest", "name": "Sombre Forest", "image": "maps/sombre-forest.webp", "width": 2043, "height": 2047}
+  {"id": "sarlat-farm", "name": "Sarlat Farm", "image": "maps/sarlat-farm.webp", "thumb": "maps/thumbs/sarlat-farm.webp", "width": 2041, "height": 2046},
+  {"id": "jacques-bridge", "name": "Jacques Bridge", "image": "maps/jacques-bridge.webp", "thumb": "maps/thumbs/jacques-bridge.webp", "width": 2044, "height": 2046},
+  {"id": "sombre-forest", "name": "Sombre Forest", "image": "maps/sombre-forest.webp", "thumb": "maps/thumbs/sombre-forest.webp", "width": 2043, "height": 2047}
 ]

@@ -43,7 +43,7 @@ export async function loadItems() {
     for (const [i, count] of c.c) use(i).cosmetics.push({ c, count });
     if (c.o !== undefined) use(c.o).cost = c.c;
   }
-  for (const v of data.vendors) for (const i of v.it) use(i).vendors.push(v);
+  for (const v of data.vendors) for (const [i, w] of v.it) use(i).vendors.push({ v, share: v.w ? (w / v.w) * 100 : null });
   for (const [name, i] of data.nodes) use(i).nodes.push(name);
   return true;
 }
@@ -65,6 +65,19 @@ export function itemIcon(item, extra = '') {
 export function itemLink(item, text) {
   if (!item) return text || '';
   return h('a', { class: 'item-link', href: `#/item/${encodeURIComponent(item.id)}`, 'data-item': item.id }, text || item.n);
+}
+
+export const vendorOf = (id) => catalogue.vendors.find((v) => v.id === id) || null;
+export const vendorHref = (v) => `#/vendor/${encodeURIComponent(v.id)}`;
+const share = (pct) => (pct === null ? '' : pct >= 10 ? `${pct.toFixed(0)}%` : pct >= 1 ? `${pct.toFixed(1)}%` : pct >= 0.1 ? `${pct.toFixed(2)}%` : '<0.1%');
+const SHOP_NOTE = 'The figure is the ware\u2019s share of the weights in that shop\u2019s stock list, read from the game files: the higher it is, the more often the ware is on the shelf. How many wares a shop puts out at a time is not in the files, and no ware there asks for a reputation level.';
+// "after Crossing The Threshold", as a link when the quest is known.
+function shopOpens(v) {
+  if (!v.after) return null;
+  const q = catalogue.quests.find((x) => x.id === v.after);
+  if (q) return ['opens after ', h('a', { class: 'quest-link', href: `#/quest/${encodeURIComponent(q.id)}` }, q.n)];
+  const [npc, no] = v.after.split('-q');
+  return `opens after quest ${Number(no)} of ${npc.charAt(0).toUpperCase()}${npc.slice(1)}, which is not in the game yet`;
 }
 
 const rarityName = (item) => catalogue.rarities[item.r] || '';
@@ -223,8 +236,7 @@ const questRef = (q) => [h('a', { class: 'quest-link', href: `#/quest/${encodeUR
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
   const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), ctx.backLabel || 'Back to the map');
-  const mark = () => h('a', { class: 'page-mark', href: '#/', 'aria-label': 'Hunger Helper, back to the map', onclick: (e) => { e.preventDefault(); ctx.onBack(); } }, 'Hunger ', h('em', null, 'Helper'));
-  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, mark(), searchBox()));
+  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox()));
   if (!item) {
     setKids(root, bar(), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
@@ -234,9 +246,17 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
-  const dropRows = drops.map(({ cat, chance: value, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value)),
-  );
+  // A type is a button: it opens the map with only that type shown.
+  const typeGo = (cat, ...notes) => {
+    const n = ctx.typePoints(cat);
+    return h(
+      'button',
+      { type: 'button', class: n ? 'drop-go' : 'drop-go none', title: n ? `Show ${cat.name} on the map` : `No ${cat.name} is placed on a map yet`, onclick: () => ctx.onShowType(cat) },
+      ctx.typeIcon(cat),
+      h('span', { class: 'drop-name' }, h('span', { class: 'drop-title' }, cat.name), notes, n ? h('small', { class: 'placed' }, n === 1 ? '1 on the map' : `${n} on the map`) : null),
+    );
+  };
+  const dropRows = drops.map(({ cat, chance: value, always }) => h('li', null, typeGo(cat, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value)));
   const find = section(
     'Where to find it',
     null,
@@ -245,14 +265,34 @@ export function renderItemPage(root, id, ctx) {
           'div',
           { class: 'sub wide' },
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The line under a figure shows its size on a square-root scale: the full line is 100%.'),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The line under a figure shows its size on a square-root scale: the full line is 100%. Click a type to see it on the map.'),
           shortList(dropRows, 12, 'drops'),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
     u.madeBy.length ? h('div', { class: 'sub wide' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
     u.vendors.length
-      ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('ul', { class: 'people' }, u.vendors.map((v) => h('li', null, h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)), h('span', { class: 'person' }, v.n, v.role ? h('small', null, v.role) : null)))))
+      ? h(
+          'div',
+          { class: 'sub wide' },
+          h('h3', null, 'In the shop of'),
+          h('p', { class: 'muted' }, SHOP_NOTE),
+          h(
+            'ul',
+            { class: 'drops shops' },
+            [...u.vendors]
+              .sort((a, b) => (b.share || 0) - (a.share || 0))
+              .map(({ v, share: pct }) =>
+                h(
+                  'li',
+                  null,
+                  h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)),
+                  h('span', { class: 'drop-name' }, h('a', { class: 'quest-link drop-title', href: vendorHref(v) }, v.n), v.role ? h('small', null, v.role) : null, shopOpens(v) ? h('small', { class: 'shop-opens' }, shopOpens(v)) : null),
+                  pct === null ? null : chance(share(pct), pct),
+                ),
+              ),
+          ),
+        )
       : null,
     u.questReward.length
       ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, questRef(q)))))
@@ -278,7 +318,7 @@ export function renderItemPage(root, id, ctx) {
           'div',
           { class: 'sub' },
           h('h3', null, 'Opens'),
-          opens.length ? h('ul', { class: 'drops' }, opens.map((cat) => h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name)))) : null,
+          opens.length ? h('ul', { class: 'drops' }, opens.map((cat) => h('li', null, typeGo(cat)))) : null,
           keyPoints ? h('p', { class: 'muted' }, keyPoints === 1 ? '1 point on the map is marked as costing this key.' : `${keyPoints} points on the map are marked as costing this key.`) : null,
         )
       : null,
@@ -289,7 +329,7 @@ export function renderItemPage(root, id, ctx) {
   const heroFacts = [];
   if (drops.length) heroFacts.push({ label: 'Best source', value: ctx.formatChance(drops[0].chance), hint: `${drops[0].cat.name}${drops.length > 1 ? `, and ${drops.length - 1} more` : ''}` });
   else if (u.madeBy.length) heroFacts.push({ label: 'Source', value: 'Crafted', hint: u.madeBy[0].p.join(', ') || 'any profession' });
-  else if (u.vendors.length) heroFacts.push({ label: 'Source', value: 'Shop', hint: u.vendors[0].n });
+  else if (u.vendors.length) heroFacts.push({ label: 'Source', value: 'Shop', hint: u.vendors[0].v.n });
   const useCount = u.usedIn.length + u.questNeed.length + u.cosmetics.length;
   if (useCount) heroFacts.push({ label: 'Used in', value: String(useCount), hint: [u.usedIn.length ? `${u.usedIn.length} ${u.usedIn.length === 1 ? 'recipe' : 'recipes'}` : null, u.questNeed.length ? `${u.questNeed.length} quest ${u.questNeed.length === 1 ? 'step' : 'steps'}` : null, u.cosmetics.length ? `${u.cosmetics.length} ${u.cosmetics.length === 1 ? 'cosmetic' : 'cosmetics'}` : null].filter(Boolean).join(', ') });
   if (item.v) heroFacts.push({ label: 'Base value', value: item.v.toLocaleString('en'), hint: 'before the trader\u2019s cut' });
@@ -339,4 +379,56 @@ export function renderItemPage(root, id, ctx) {
     ),
   );
   return item;
+}
+
+/* ----------------------------------------------------------- vendor page */
+
+// ctx: { onBack(), backLabel }
+export function renderVendorPage(root, id, ctx) {
+  const v = vendorOf(id);
+  const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), ctx.backLabel || 'Back');
+  const bar = h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox()));
+  if (!v) {
+    setKids(root, bar, h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'There is no vendor with that name.')));
+    return null;
+  }
+  const wares = v.it.map(([i, w]) => ({ item: catalogue.items[i], pct: v.w ? (w / v.w) * 100 : null })).sort((a, b) => (b.pct || 0) - (a.pct || 0) || a.item.n.localeCompare(b.item.n));
+  const opens = shopOpens(v);
+  const gives = catalogue.quests.filter((q) => q.npc === v.n && q.k === 'story').length;
+  const facts = [
+    ['Wares', String(wares.length), 'in the stock list'],
+    ['Most common', share(wares[0].pct), wares[0].item.n],
+    gives ? ['Quests', String(gives), 'story quests of their own'] : ['Rarest', share(wares[wares.length - 1].pct), wares[wares.length - 1].item.n],
+  ];
+  setKids(
+    root,
+    bar,
+    h(
+      'div',
+      { class: 'page-inner' },
+      h(
+        'div',
+        { class: 'page-head' },
+        h(
+          'div',
+          { class: 'page-plate quest-plate' },
+          h(
+            'div',
+            { class: 'plate-main' },
+            h('span', { class: 'seal big', 'aria-hidden': 'true' }, v.n.replace(/^The /, '').slice(0, 1)),
+            h('div', { class: 'page-titles' }, h('p', { class: 'page-kind' }, h('span', null, v.role || 'Vendor'), h('span', null, 'The Chateau')), h('h1', { class: v.n.length > 22 ? 'long' : v.n.length > 12 ? 'mid' : '' }, v.n), opens ? h('p', { class: 'quest-locked' }, 'The shop ', opens) : null),
+          ),
+          h('dl', { class: 'hero-facts' }, facts.map(([label, value, hint]) => h('div', { class: 'fact' }, h('dt', null, label), h('dd', null, value), h('small', null, hint)))),
+        ),
+      ),
+      h(
+        'section',
+        { class: 'page-block' },
+        h('h2', null, 'What the shop can stock'),
+        h('div', { class: 'sub wide' }, h('h3', null, `${wares.length} wares, most common first`), h('p', { class: 'muted' }, SHOP_NOTE), h('ul', { class: 'drops' }, wares.map(({ item, pct }) => h('li', null, itemIcon(item), h('span', { class: 'drop-name' }, itemLink(item), h('small', null, kindLine(item))), pct === null ? null : chance(share(pct), pct))))),
+      ),
+      h('p', { class: 'muted page-foot' }, 'Read from the game files. The weights have no name in the files, so treat the shares as likely, not certain. The game has five reputation levels (Neutral, Friendly, Honoured, Revered, Exalted), but the stock lists tie no ware to one.'),
+    ),
+  );
+  return v;
 }
