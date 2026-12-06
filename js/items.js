@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids, icon, meter } from './dom.js';
+import { h, setKids, icon, meter, axis } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -21,6 +21,9 @@ export async function loadItems() {
     byId.set(item.id, item);
     const key = item.n.toLowerCase();
     if (!byName.has(key)) byName.set(key, item);
+    // The game writes "Cook Recipe - Brioche"; set it with a proper dash and keep the old spelling findable.
+    item.n = dash(item.n);
+    if (!byName.has(item.n.toLowerCase())) byName.set(item.n.toLowerCase(), item);
   });
   for (const r of data.recipes) {
     use(r.o).madeBy.push(r);
@@ -196,7 +199,7 @@ function searchBox() {
       if (e.key === 'Enter' && first) first.click();
     },
   });
-  return h('div', { class: 'page-search' }, input, results);
+  return h('div', { class: 'page-search' }, icon('search', 16), input, results);
 }
 
 // Items whose name holds every word, names that start with the query first.
@@ -211,6 +214,8 @@ export function searchItems(words, limit) {
   return out.slice(0, limit).map((x) => x.item);
 }
 
+// The game writes names as "Maker - Thing"; set them with a proper dash.
+const dash = (s) => String(s).replace(/ - /g, ' \u2013 ');
 const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
 
 // ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
@@ -238,9 +243,9 @@ export function renderItemPage(root, id, ctx) {
       ? h(
           'div',
           { class: 'sub' },
-          h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
-          shortList(dropRows, 10, 'drops'),
+          h('h3', { class: 'list-head' }, h('span', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`), axis()),
+          shortList(dropRows, 12, 'drops'),
+          h('p', { class: 'muted list-foot' }, 'Chance of at least one each time you open or loot it.'),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
@@ -253,7 +258,7 @@ export function renderItemPage(root, id, ctx) {
     u.cost ? h('div', { class: 'sub' }, h('h3', null, 'Costs'), h('div', { class: 'refs' }, u.cost.map(([i, c]) => ref(i, c)))) : null,
   );
 
-  const cosRows = u.cosmetics.map(({ c, count }) => h('li', null, `${times(count)} for `, c.o !== undefined ? itemLink(catalogue.items[c.o], c.n) : h('strong', null, c.n), h('small', null, ` ${c.k}`)));
+  const cosRows = u.cosmetics.map(({ c, count }) => h('li', null, `${times(count)} for `, c.o !== undefined ? itemLink(catalogue.items[c.o], dash(c.n)) : h('strong', null, dash(c.n)), h('small', null, ` ${c.k}`)));
   const used = section(
     'What it is used for',
     null,
@@ -311,6 +316,12 @@ export function renderItemPage(root, id, ctx) {
               item.d ? h('p', { class: 'page-desc' }, item.d) : null,
             ),
           ),
+        ),
+        // Under the plate, on the same two columns as the sections below: the figures, then what to do with them.
+        h(
+          'div',
+          { class: 'page-strip' },
+          heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : h('span'),
           drops.length
             ? h(
                 'div',
@@ -320,7 +331,6 @@ export function renderItemPage(root, id, ctx) {
               )
             : null,
         ),
-        heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
       ),
       h('div', { class: `page-cols${find && used ? '' : ' single'}` }, find, used),
       !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,

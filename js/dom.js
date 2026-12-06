@@ -45,6 +45,9 @@ const ICONS = {
   check: ['M5 12.5l4.5 4.5L19 7.5'],
   down: ['M6 9l6 6 6-6'],
   eye: ['M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z', 'c:12,12,2.8'],
+  more: ['c:5,12,1.3', 'c:12,12,1.3', 'c:19,12,1.3'],
+  edit: ['M4.500 19.500h3.500L19 8.500 15.500 5 4.500 16z', 'M13.500 7l3.500 3.500'],
+  trash: ['M5 7h14', 'M10 7V4.500h4V7', 'M7 7l.900 12.500h8.200L17 7'],
   layers: ['M12 4l8.5 4.5L12 13 3.500 8.500z', 'M3.500 12.500L12 17l8.500-4.500', 'M3.500 16.500L12 21l8.500-4.500'],
   'eye-off': ['M4 4l16 16', 'M9.5 5.9A8.6 8.6 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 01-2.6 3.4M6.2 7.6A15.6 15.6 0 002.5 12S6 18.5 12 18.5a8.7 8.7 0 003.6-.8', 'M10 10a2.8 2.8 0 004 4'],
 };
@@ -70,12 +73,16 @@ export function icon(name, size = 18) {
   return svg;
 }
 
-// A small bar for a chance. One scale everywhere, so bars compare across lists: the hairline is
-// 100% and the bar grows with the square root, which keeps the many small chances apart.
+// A small bar for a chance, on one plain scale everywhere: the hairline runs from 0 to 100%.
 export function meter(chance) {
   const el = document.createElement('span');
   el.className = 'meter';
-  el.style.setProperty('--p', `${Math.max(3, Math.min(100, Math.sqrt(Math.max(chance, 0) / 100) * 100)).toFixed(1)}%`);
-  el.title = 'The line is 100%. The bar uses a square-root scale: half the line is 25%, a tenth is 1%.';
+  el.style.setProperty('--p', `${Math.max(1.5, Math.min(100, chance)).toFixed(1)}%`);
+  el.title = 'The line runs from 0 to 100%';
   return el;
+}
+
+// The two ends of that scale, set above a column of bars.
+export function axis() {
+  return h('span', { class: 'meter-axis', 'aria-hidden': 'true' }, h('span', null, '0'), h('span', null, '100%'));
 }

@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids, icon, meter } from './dom.js';
+import { $, h, setKids, icon, meter, axis } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -647,12 +647,12 @@ function renderResults() {
   box.hidden = false;
   setKids(
     box,
-    h('h2', null, here.length === 1 ? '1 match on this map' : `${here.length} matches on this map`),
+    h('h2', { class: 'list-head' }, h('span', null, here.length === 1 ? '1 match here' : `${here.length} matches here`), here.some((x) => x.hits[0] && x.hits[0].chance != null) ? axis() : null),
     ...rows,
     others.length ? h('p', { class: 'elsewhere' }, 'Also found: ', others) : null,
     itemRows.length ? h('h2', { title: 'Open an item to see where it drops and what it is used for' }, 'Items') : null,
     itemRows,
-    types.length ? h('h2', { title: 'Chance of at least one each time you open or loot it, from the game files' }, typesHeading(types.length)) : null,
+    types.length ? h('h2', { class: 'list-head', title: 'Chance of at least one each time you open or loot it, from the game files' }, h('span', null, typesHeading(types.length)), axis()) : null,
     typeRows,
     types.length > 8
       ? h(
@@ -954,14 +954,86 @@ function select(id, { fly = false } = {}) {
   else revealOnMap(latlng);
 }
 
-function drawerHeader(cat, title, subtitle, onClose) {
+function drawerHeader(cat, title, subtitle, onClose, onMore) {
   return h(
     'header',
     { class: 'drawer-head' },
     typeIcon(cat, 'large'),
     h('div', { class: 'drawer-titles' }, h('h2', null, title), subtitle ? h('p', null, subtitle) : null),
+    onMore ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Copy link, edit or delete', 'aria-haspopup': 'menu', onclick: (e) => onMore(e.currentTarget) }, icon('more')) : null,
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close')),
   );
+}
+
+// What can be done with the open point. It sits behind one button, so the panel belongs to the content.
+function openPointMenu(m, anchor) {
+  closeContextMenu();
+  const item = (label, glyph, action, extra = '') =>
+    h(
+      'button',
+      {
+        type: 'button',
+        role: 'menuitem',
+        class: extra,
+        onclick: () => {
+          closeContextMenu();
+          action();
+        },
+      },
+      icon(glyph, 16),
+      label,
+    );
+  const menu = $('#context-menu');
+  menu.replaceChildren(
+    h(
+      'div',
+      { class: 'menu-list' },
+      item('Copy link', 'link', () => copyLink(m)),
+      store.canEdit() ? [item('Edit', 'edit', () => startEdit(m)), item('Delete', 'trash', () => deleteMarker(m.id), 'danger')] : item('Sign in to edit', 'edit', openSignIn),
+    ),
+  );
+  menu.hidden = false;
+  const at = anchor.getBoundingClientRect();
+  const size = menu.getBoundingClientRect();
+  menu.style.left = `${clamp(at.right - size.width, 8, window.innerWidth - size.width - 8)}px`;
+  menu.style.top = `${clamp(at.bottom + 6, 8, window.innerHeight - size.height - 8)}px`;
+  menu.querySelector('button').focus({ preventScroll: true });
+}
+
+// A spawn point lists its enemies as tabs: one drop table at a time.
+function spawnSections(enemies, tokens) {
+  if (!enemies.length) {
+    return h('section', { class: 'block' }, h('h3', null, 'Enemies that can spawn here'), h('p', { class: 'muted' }, store.canEdit() ? 'No enemy chosen yet. Edit the point to pick which enemies you met here.' : 'Nobody has noted which enemies spawn here yet.'));
+  }
+  // Open on the enemy that drops what was searched for.
+  let active = (tokens.length && enemies.find((e) => gameItems(e).some((r) => tokens.every((t) => r.item.toLowerCase().includes(t))))) || enemies[0];
+  const tabs = h('div', { class: 'enemy-list', role: 'tablist' });
+  const body = h('div', { class: 'enemy-drops' });
+  const render = () => {
+    setKids(
+      tabs,
+      enemies.map((e) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: `key-chip${e === active ? ' active' : ''}`,
+            'aria-selected': String(e === active),
+            onclick: () => {
+              active = e;
+              render();
+            },
+          },
+          typeIcon(e),
+          e.name,
+        ),
+      ),
+    );
+    setKids(body, gameLootSection(active, tokens));
+  };
+  render();
+  return [h('section', { class: 'block' }, h('h3', null, enemies.length === 1 ? 'Enemy that can spawn here' : 'Enemies that can spawn here'), tabs), body];
 }
 
 function lootTable(title, list, tokens) {
@@ -1125,7 +1197,7 @@ function renderView(m) {
 
   drawer.hidden = false;
   drawer.replaceChildren(
-    drawerHeader(cat, markerName(m), m.title ? cat.name : null, closeDrawer),
+    drawerHeader(cat, markerName(m), m.title ? cat.name : null, closeDrawer, (anchor) => openPointMenu(m, anchor)),
     h(
       'div',
       { class: 'drawer-body' },
@@ -1133,30 +1205,13 @@ function renderView(m) {
       m.notes ? h('section', { class: 'block note-block' }, h('h3', null, 'Notes'), h('p', { class: 'notes' }, m.notes)) : null,
       cat.spawnNote && !ownSpawn ? h('p', { class: 'muted game-note' }, cat.spawnNote) : null,
       cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
-      cat.spawnPoint
-        ? h(
-            'section',
-            { class: 'block' },
-            h('h3', null, 'Enemies that can spawn here'),
-            enemies.length
-              ? h('div', { class: 'enemy-list' }, enemies.map((e) => h('span', { class: 'enemy-chip' }, typeIcon(e), e.name)))
-              : h('p', { class: 'muted' }, store.canEdit() ? 'No enemy chosen yet. Edit the point to pick which enemies you met here.' : 'Nobody has noted which enemies spawn here yet.'),
-          )
-        : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
-      cat.spawnPoint ? enemies.map((e) => gameLootSection(e, tokens)) : gameLootSection(cat, tokens),
+      cat.spawnPoint ? spawnSections(enemies, tokens) : gameLootSection(cat, tokens),
       !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length && !cat.spawnPoint
         ? h('p', { class: 'muted' }, 'No details yet.')
         : null,
-    ),
-    h(
-      'footer',
-      { class: 'drawer-actions' },
-      h('button', { type: 'button', class: 'btn', onclick: () => copyLink(m) }, icon('link', 15), 'Copy link'),
-      store.canEdit() ? h('button', { type: 'button', class: 'btn', onclick: () => startEdit(m) }, 'Edit') : null,
-      store.canEdit() ? h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, 'Delete') : null,
     ),
   );
 }
@@ -1729,7 +1784,7 @@ function renderEdit() {
           type: 'text',
           value: m.title,
           maxLength: 120,
-          placeholder: 'For example Kitchen cabinet, north wall',
+          placeholder: categoryOf(m).spawnPoint ? 'For example Patrol by the mill' : categoryOf(m).locked ? 'For example Cellar door, east wing' : 'For example Kitchen, north wall',
           oninput: (e) => {
             m.title = e.target.value;
             touch();
@@ -2137,15 +2192,24 @@ function initGlobalEvents() {
     if (file) importData(file);
   });
 
-  $('#sidebar-toggle').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
-  $('#scrim').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
-  $('#topbar-title').addEventListener('click', () => document.body.classList.toggle('sidebar-open'));
-  $('#legend-btn').addEventListener('click', () => {
+  // On a phone the sidebar is the menu from the left, or only the legend as a sheet from below.
+  const openSidebar = (legendOnly = false) => {
+    const side = $('#sidebar');
+    side.style.transition = 'none';
+    document.body.classList.toggle('legend-only', legendOnly);
+    void side.offsetWidth;
+    side.style.transition = '';
     document.body.classList.add('sidebar-open');
-    $('#filters').scrollIntoView({ block: 'start' });
-  });
+  };
+  const closeSidebar = () => document.body.classList.remove('sidebar-open');
+  const toggleSidebar = () => (document.body.classList.contains('sidebar-open') ? closeSidebar() : openSidebar());
+  $('#sidebar-toggle').addEventListener('click', toggleSidebar);
+  $('#sidebar-close').addEventListener('click', closeSidebar);
+  $('#scrim').addEventListener('click', closeSidebar);
+  $('#topbar-title').addEventListener('click', toggleSidebar);
+  $('#legend-btn').addEventListener('click', () => openSidebar(true));
   $('#topbar-search').addEventListener('click', () => {
-    document.body.classList.add('sidebar-open');
+    openSidebar();
     setTimeout(() => $('#search').focus(), 250);
   });
   window.addEventListener('hashchange', applyHash);

@@ -358,7 +358,9 @@ function render() {
     h('div', { class: 'route-head' }, h('h2', null, 'Route planner'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close the route planner', onclick: () => toggleRoute(false) }, icon('close', 16))),
     route.wanted.length ? null : h('p', { class: 'muted' }, 'List what you need. The planner picks the best spots placed on this map and the shortest walk between them.'),
     h('div', { class: 'route-add' }, input, suggestions),
-    plan && plan.items.length ? h('ul', { class: 'route-items' }, plan.items.map(itemLine)) : null,
+    plan && plan.items.length
+      ? [h('div', { class: 'route-cols' }, h('span', null, 'Wanted'), plan.items.some((x) => x.stops) ? h('span', { title: 'Chance of at least one over the whole route' }, 'Chance on route') : null), h('ul', { class: 'route-items' }, plan.items.map(itemLine))]
+      : null,
     route.wanted.length
       ? [
           h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('Best', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
