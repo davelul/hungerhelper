@@ -6849,6 +6849,35 @@ body[data-mode='3d'] #map {
   color: var(--text);
 }
 
+/* the roofs stand apart from the three layers: they open one storey, the others take a kind of thing away */
+#v3-layers .v3-roofs {
+  margin-right: 5px;
+  padding-right: 13px;
+  border-right: 1px solid var(--line);
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+
+#v3-layers .v3-roofs:has(+ .v3-cut) {
+  margin-right: 0;
+  border-right: 0;
+}
+
+.v3-cut {
+  display: flex;
+  margin-right: 5px;
+  padding-right: 5px;
+  border-right: 1px solid var(--line);
+}
+
+#v3-layers .v3-cut button {
+  padding: 7px 7px 8px;
+  color: var(--text-2);
+}
+
+#v3-layers .v3-cut button::before {
+  content: none;
+}
+
 #v3-layers button.busy {
   cursor: progress;
   opacity: 0.6;

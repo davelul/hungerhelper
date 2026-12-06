@@ -7,7 +7,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { MapControls } from '../vendor/three/MapControls.js';
 
 const ORI = { 0: [0, -1, 1, 0], 1: [0, 1, -1, 0], 2: [1, 0, 0, 1], 3: [-1, 0, 0, -1] };
-export const KINDS = ['base', 'ground', 'water', 'built', 'props', 'plants'];
+export const KINDS = ['base', 'ground', 'water', 'built', 'loot', 'props', 'plants'];
 
 // What a side face is painted with, and how much of the sheet shows on a face that looks up.
 const LOOK = {
@@ -15,8 +15,10 @@ const LOOK = {
   base: { side: 0x6f6757, top: 0xffffff, sheet: 1 },
   ground: { side: 0x6f6757, top: 0xffffff, sheet: 1 },
   water: { side: 0x4c5a5e, top: 0xb7c6c6, sheet: 1 },
-  built: { side: 0xb3a88f, top: 0x8f8572, sheet: 0 },
-  props: { side: 0x9a907b, top: 0xa69c86, sheet: 0 },
+  built: { side: 0xcbc1a9, top: 0x7f7767, sheet: 0 },
+  props: { side: 0x8f856f, top: 0xa59b85, sheet: 0 },
+  // chests, cupboards and the other things that hold loot: the one accent of the site, so they are found at once
+  loot: { side: 0xb08a45, top: 0xd9b76e, sheet: 0 },
   plants: { side: 0x5d6150, top: 0x7b7f69, sheet: 0 },
 };
 
@@ -30,9 +32,9 @@ export function worldOf(def, x, y) {
   return [(a * u + c * v) / 100, (b * u + d * v) / 100];
 }
 
-function sheetMaterial(kind, sheet, fit, size) {
+function sheetMaterial(kind, sheet, fit, size, cut, cutHeight) {
   const look = LOOK[kind];
-  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide });
+  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide, clippingPlanes: [cut] });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.sheet = { value: sheet };
     shader.uniforms.fit = { value: fit };
@@ -40,6 +42,7 @@ function sheetMaterial(kind, sheet, fit, size) {
     shader.uniforms.sideTone = { value: new THREE.Color(look.side) };
     shader.uniforms.topTone = { value: new THREE.Color(look.top) };
     shader.uniforms.sheetShare = { value: look.sheet };
+    shader.uniforms.cutHeight = cutHeight;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
       .replace(
@@ -61,7 +64,8 @@ function sheetMaterial(kind, sheet, fit, size) {
         uniform vec4 sheetSize;
         uniform vec3 sideTone;
         uniform vec3 topTone;
-        uniform float sheetShare;`,
+        uniform float sheetShare;
+        uniform float cutHeight;`,
       )
       .replace(
         '#include <color_fragment>',
@@ -77,7 +81,9 @@ function sheetMaterial(kind, sheet, fit, size) {
         vec3 top = mix(topTone, paper * topTone, sheetShare);
         top = mix(vec3(0.085, 0.078, 0.066), top, mix(1.0, inside, sheetShare));
         float t = smoothstep(0.42, 0.74, facing);
-        diffuseColor.rgb = mix(sideTone * mix(vec3(1.0), paper, 0.35 * inside), top, t);`,
+        diffuseColor.rgb = mix(sideTone * mix(vec3(1.0), paper, 0.35 * inside), top, t);
+        // an open storey: the floor is in shade and what stands on it comes up into the light
+        if (cutHeight < 1.0e5) diffuseColor.rgb *= mix(0.56, 1.08, smoothstep(cutHeight - 2.35, cutHeight - 0.5, vWorld.y));`,
       );
   };
   return material;
@@ -192,9 +198,11 @@ const SPOT_VERTEX = `
   uniform float ratio;
   varying vec3 vTint;
   varying float vBig;
+  varying float vHeight;
   void main() {
     vTint = tint;
     vBig = big;
+    vHeight = position.y;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     float size = clamp(2.6 * scale / -mv.z, 5.5, 15.0) * (1.0 + 0.9 * big);
@@ -202,9 +210,14 @@ const SPOT_VERTEX = `
   }`;
 const SPOT_FRAGMENT = `
   uniform float veil;
+  uniform float cutY;
+  uniform float floorY;
   varying vec3 vTint;
   varying float vBig;
+  varying float vHeight;
   void main() {
+    // with the roofs off, only the points of the storey that is open are drawn
+    if (vHeight > cutY || vHeight < floorY) discard;
     vec2 c = gl_PointCoord * 2.0 - 1.0;
     float r = length(c);
     if (r > 1.0) discard;
@@ -218,7 +231,7 @@ const SPOT_FRAGMENT = `
     #include <colorspace_fragment>
   }`;
 
-export async function createView3d(host, { def, onPick, onHover, onProgress, light = false }) {
+export async function createView3d(host, { def, onPick, onHover, onProgress, onCut, light = false }) {
   const canvas = document.createElement('canvas');
   host.append(canvas);
   let renderer;
@@ -232,6 +245,12 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
   renderer.setPixelRatio(ratio);
   const ground = new THREE.Color(0x0d0c0a);
   renderer.setClearColor(ground);
+
+  // Looking into a house: everything above this height is cut away. Far up when nothing is cut.
+  const UNCUT = 1e6;
+  const cut = new THREE.Plane(new THREE.Vector3(0, -1, 0), UNCUT);
+  renderer.localClippingEnabled = true;
+  const cutHeight = { value: UNCUT };
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.Fog(ground, 900, 2600);
@@ -255,7 +274,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
   controls.dampingFactor = 0.12;
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.15;
-  controls.minDistance = 12;
+  controls.minDistance = 3;
   controls.maxDistance = span * 1.9;
   controls.maxPolarAngle = Math.PI * 0.487;
   controls.screenSpacePanning = false;
@@ -283,7 +302,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
   const size = new THREE.Vector4(def.width, def.height, cx, cy);
 
   const groups = {};
-  const shown = { base: true, ground: true, water: true, built: true, props: !light, plants: !light };
+  const shown = { base: true, ground: true, water: true, built: true, loot: true, props: !light, plants: !light };
   const loading = new Map();
   const totals = { bytes: 0, of: def.sceneBytes || 0 };
 
@@ -294,7 +313,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
       if (onProgress) onProgress(totals.bytes, totals.of, false);
     })
       .then((buffer) => {
-        const group = buildKind(parseScene(buffer), sheetMaterial(kind, sheet, fit, size), kind === 'props' || kind === 'built' ? 260 : kind === 'plants' ? 420 : 0);
+        const group = buildKind(parseScene(buffer), sheetMaterial(kind, sheet, fit, size, cut, cutHeight), kind === 'props' || kind === 'built' ? 260 : kind === 'plants' || kind === 'loot' ? 420 : 0);
         group.visible = shown[kind];
         groups[kind] = group;
         scene.add(group);
@@ -310,7 +329,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
 
   /* ------------------------------------------------------------ the points */
 
-  const spotUniforms = () => ({ scale: { value: 1 }, ratio: { value: ratio }, veil: { value: 1 } });
+  const spotUniforms = () => ({ scale: { value: 1 }, ratio: { value: ratio }, veil: { value: 1 }, cutY: { value: 1e6 }, floorY: { value: -1e6 } });
   const spotGeometry = new THREE.BufferGeometry();
   const solid = new THREE.Points(spotGeometry, new THREE.ShaderMaterial({ uniforms: spotUniforms(), vertexShader: SPOT_VERTEX, fragmentShader: SPOT_FRAGMENT, transparent: true, depthWrite: false }));
   const ghost = new THREE.Points(spotGeometry, new THREE.ShaderMaterial({ uniforms: spotUniforms(), vertexShader: SPOT_VERTEX, fragmentShader: SPOT_FRAGMENT, transparent: true, depthWrite: false, depthTest: false }));
@@ -352,8 +371,55 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
       big.needsUpdate = true;
     }
     const i = spots.findIndex((s) => s.id === id);
+    // with the roofs off, the cut follows the point that is open
+    if (i >= 0 && cut.constant < UNCUT) setCut(places[i * 3 + 1] - 0.6 + STOREY);
     if (i >= 0 && (fly || !onScreen(i, right))) flyTo(places[i * 3], places[i * 3 + 1], places[i * 3 + 2], fly);
     touch();
+  }
+
+  // How far above the floor of a point the cut is made: over the furniture, under the ceiling.
+  const STOREY = 2;
+  // How far the eye may be from what it looks at before the roofs are put back (metres).
+  const CUT_REACH = 140;
+  function setCut(y) {
+    cut.constant = y === null ? UNCUT : y;
+    cutHeight.value = cut.constant;
+    // inside a house a point may sit within the model of its own chest: it is drawn over it
+    ghost.material.uniforms.veil.value = y === null ? 0.42 : 0.92;
+    for (const pass of [solid, ghost]) {
+      pass.material.uniforms.cutY.value = y === null ? 1e6 : y + 0.4;
+      pass.material.uniforms.floorY.value = -1e6;
+    }
+    // through walls is fine, through the floor is not: the faint pass keeps to the open storey
+    ghost.material.uniforms.floorY.value = y === null ? -1e6 : y - STOREY - 1.2;
+    touch();
+  }
+
+  // Into the house: the roof and the storeys above the point go, and the eye comes down close over it.
+  function inside(id, { right = 0, bottom = 0 } = {}) {
+    const i = spots.findIndex((s) => s.id === id);
+    if (i < 0) return false;
+    const x = places[i * 3], y = places[i * 3 + 1] - 0.6, z = places[i * 3 + 2];
+    setCut(y + STOREY);
+    const from = { target: controls.target.clone(), offset: camera.position.clone().sub(controls.target) };
+    const flat = new THREE.Vector3(from.offset.x, 0, from.offset.z);
+    if (flat.lengthSq() < 1e-6) flat.copy(north).negate();
+    flat.normalize();
+    const tilt = (62 * Math.PI) / 180;
+    // a tall narrow screen shows less to the sides, so the eye stays a little further off
+    const distance = camera.aspect < 1 ? 22 : 17;
+    const back = flat.clone();
+    const offset = flat.multiplyScalar(distance * Math.cos(tilt)).add(new THREE.Vector3(0, distance * Math.sin(tilt), 0));
+    const to = new THREE.Vector3(x, y, z);
+    // the panel lies over the right side of the stage: the point goes to the middle of what is left
+    if (right) {
+      const side = new THREE.Vector3().crossVectors(offset, new THREE.Vector3(0, 1, 0)).normalize();
+      to.addScaledVector(side, -((right / Math.max(1, host.clientWidth)) * distance * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect));
+    }
+    // a sheet over the lower part of the stage: the point goes up into what is left
+    if (bottom) to.addScaledVector(back, ((bottom / Math.max(1, host.clientHeight)) * distance * Math.tan((camera.fov * Math.PI) / 360)) / Math.sin(tilt));
+    flight = { from, to, offset, t0: performance.now(), ms: 900 };
+    return true;
   }
 
   const probe = new THREE.Vector3();
@@ -461,12 +527,17 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
     dirty = false;
     // the far haze follows the height of the eye, so the whole sheet is clear from above and soft at the rim close up
     const height = camera.position.distanceTo(controls.target);
+    // from far above a cut would slice the whole land: the roofs come back by themselves
+    if (cut.constant < UNCUT && !flight && height > CUT_REACH) {
+      setCut(null);
+      if (onCut) onCut();
+    }
     scene.fog.near = height * 1.5 + 300;
     scene.fog.far = height * 3 + 1500;
     camera.near = Math.max(0.5, height / 400);
     camera.far = height * 3 + 2500;
     camera.updateProjectionMatrix();
-    for (const kind of ['built', 'props', 'plants']) {
+    for (const kind of ['built', 'loot', 'props', 'plants']) {
       const group = groups[kind];
       if (!group || !group.visible) continue;
       for (const mesh of group.children) {
@@ -499,6 +570,14 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
     show,
     setSpots,
     select,
+    inside,
+    // true while everything stands, false while a storey is cut open
+    roofs: () => cut.constant >= UNCUT,
+    closeRoofs: () => setCut(null),
+    // the cut a step lower or higher, for a low roof or a tall cupboard
+    nudgeCut(step) {
+      if (cut.constant < UNCUT) setCut(cut.constant + step);
+    },
     home,
     zoom(step) {
       const offset = camera.position.clone().sub(controls.target);
@@ -523,6 +602,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, lig
       triangles: renderer.info.render.triangles,
       spots: spots.length,
       selected,
+      cut: cut.constant < UNCUT ? cut.constant : null,
       distance: camera.position.distanceTo(controls.target),
       target: controls.target.toArray(),
       kinds: Object.fromEntries(Object.entries(groups).map(([kind, g]) => [kind, g.visible ? g.children.length : 0])),

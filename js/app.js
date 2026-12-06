@@ -729,9 +729,35 @@ const LAYERS_3D = [
   ['plants', 'Trees'],
 ];
 function renderLayers3d() {
-  setKids(
-    $('#v3-layers'),
-    LAYERS_3D.map(([kind, name]) =>
+  if (!three) return;
+  const roofs = three.roofs();
+  setKids($('#v3-layers'), [
+    // Off: the storey of the open point lies open from above. On again: everything stands.
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'v3-roofs',
+        'aria-pressed': String(roofs),
+        title: roofs ? 'Cut the roofs away over the open point' : 'Put the roofs back',
+        onclick: () => {
+          if (!three.roofs()) three.closeRoofs();
+          else if (state.selectedId) three.inside(state.selectedId, { right: panelWidth(), bottom: panelDepth() });
+          else toast('Open a point first: the roofs are cut away just above it.');
+          renderLayers3d();
+        },
+      },
+      'Roofs',
+    ),
+    roofs
+      ? null
+      : h(
+          'span',
+          { class: 'v3-cut', role: 'group', 'aria-label': 'Height of the cut' },
+          h('button', { type: 'button', 'aria-label': 'Cut lower', title: 'Cut lower', onclick: () => three.nudgeCut(-0.5) }, icon('minus', 14)),
+          h('button', { type: 'button', 'aria-label': 'Cut higher', title: 'Cut higher', onclick: () => three.nudgeCut(0.5) }, icon('plus', 14)),
+        ),
+    ...LAYERS_3D.map(([kind, name]) =>
       h(
         'button',
         {
@@ -754,7 +780,27 @@ function renderLayers3d() {
         name,
       ),
     ),
-  );
+  ]);
+}
+
+const panelWidth = () => (window.innerWidth > 760 && !drawer.hidden ? drawer.offsetWidth : 0);
+// On a small screen the panel is a sheet over the lower part of the stage: how much of the stage it covers.
+const panelDepth = () => (window.innerWidth <= 760 && !drawer.hidden ? Math.max(0, stage3d.getBoundingClientRect().bottom - drawer.getBoundingClientRect().top) : 0);
+
+// From the panel of a point: into the model, close over the point, with the roof and the storeys above it cut away.
+async function showIn3d(m) {
+  closeContextMenu();
+  if (!sceneDef(m.mapId)) return;
+  if (state.selectedId !== m.id || state.view !== 'map') select(m.id);
+  if (!three) await open3d();
+  if (!three) return;
+  three.inside(m.id, { right: panelWidth(), bottom: panelDepth() });
+  // a phone starts without the furniture, and the furniture is what this view is for
+  if (!three.shown.props && !three.askedProps) {
+    three.askedProps = true;
+    three.show('props', true).then(renderLayers3d, () => {});
+  }
+  renderLayers3d();
 }
 
 async function open3d() {
@@ -774,10 +820,11 @@ async function open3d() {
     const [{ createView3d }, z] = await Promise.all([import('./view3d.js'), heights || fetch('data/spots-z.json').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
     heights = z || { maps: {} };
     if (threeJob !== job) return null;
-    const first = ['base', 'ground', 'water', 'built', ...(light ? [] : ['props', 'plants'])];
+    const first = ['base', 'ground', 'water', 'built', 'loot', ...(light ? [] : ['props', 'plants'])];
     const view = await createView3d(stage3d, {
       def: { ...def, sceneBytes: first.reduce((sum, kind) => sum + (sizes[kind] || 0), 0) },
       light,
+      onCut: () => renderLayers3d(),
       onPick: (id) => {
         if (state.edit) return;
         tip.hidden = true;
@@ -1546,7 +1593,7 @@ function select(id, { fly = false } = {}) {
   const latlng = toLatLng(m.x, m.y);
   if (three) {
     // the same step in the model; the flat map follows without a show, so it is in place when 3D is left
-    three.select(id, { fly, right: window.innerWidth > 760 && !drawer.hidden ? drawer.offsetWidth : 0 });
+    three.select(id, { fly, right: panelWidth() });
     map.setView(latlng, map.getZoom(), { animate: false });
     return;
   }
@@ -1589,6 +1636,7 @@ function openPointMenu(m, anchor) {
       'div',
       { class: 'menu-list' },
       item('Copy link', 'link', () => copyLink(m)),
+      sceneDef(m.mapId) ? item('Show in 3D', 'cube', () => showIn3d(m)) : null,
       m.game
         ? store.canEdit()
           ? [item(noteLabel(m), 'edit', () => startSpotNote(m)), item('Add a point of your own here', 'pin', () => startNew(m.categoryId, { x: m.x, y: m.y }, m))]
@@ -1938,6 +1986,7 @@ function renderView(m) {
         'footer',
         { class: 'drawer-foot' },
         page ? h('a', { class: 'foot-link', href: page }, cat.enemy ? (cat.boss ? 'Where it spawns and the quests that need it' : 'Where it spawns') : `All about ${face.spawner || face.loose ? 'this kind' : `the ${shortName(face)}`}`, icon('next', 14)) : null,
+        sceneDef(m.mapId) ? h('button', { type: 'button', class: 'foot-link foot-add foot-3d', onclick: () => showIn3d(m) }, icon('cube', 14), 'Show in 3D') : null,
         m.game
           ? h('button', { type: 'button', class: 'foot-link foot-add', onclick: () => (store.canEdit() ? startSpotNote(m) : openSignIn()) }, icon(m.note ? 'edit' : 'plus', 14), store.canEdit() ? noteLabel(m) : 'Sign in to add a picture or a note')
           : null,
