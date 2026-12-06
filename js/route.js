@@ -285,7 +285,7 @@ function itemLine(entry) {
     itemIcon(item),
     h('span', { class: 'route-item-text' }, itemLink(item), text ? h('small', null, text) : null),
     entry.stops
-      ? h('span', { class: 'route-item-odds', title: `${ctx.formatChance(entry.chance)} chance of at least one ${item.n} over ${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'}` }, h('small', null, `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'}`), h('span', { class: 'loot-chance' }, ctx.formatChance(entry.chance)))
+      ? [h('span', { class: 'route-item-stops', title: `${entry.stops} ${entry.stops === 1 ? 'stop' : 'stops'} on the route can give it` }, String(entry.stops)), h('span', { class: 'loot-chance', title: `Chance of at least one ${item.n} over the whole route` }, ctx.formatChance(entry.chance))]
       : null,
     h(
       'button',
@@ -375,7 +375,7 @@ function render() {
     route.wanted.length ? null : h('p', { class: 'muted' }, 'List what you need. The planner picks the best spots placed on this map and the shortest walk between them.'),
     h('div', { class: 'route-add' }, input, suggestions),
     plan && plan.items.length
-      ? [h('div', { class: 'route-cols' }, h('span', null, 'Wanted'), plan.items.some((x) => x.stops) ? h('span', { title: 'Chance of at least one over the whole route' }, 'Chance on route') : null), h('ul', { class: 'route-items' }, plan.items.map(itemLine))]
+      ? [h('div', { class: 'route-cols' }, h('span', null, 'Wanted'), plan.items.some((x) => x.stops) ? [h('span', null, 'Stops'), h('span', { title: 'Chance of at least one over the whole route' }, 'Chance')] : null), h('ul', { class: 'route-items' }, plan.items.map(itemLine))]
       : null,
     route.wanted.length
       ? [
@@ -456,7 +456,7 @@ function render() {
               ? h('li', null, h('button', { type: 'button', class: 'result', onclick: () => ctx.select(plan.end.id) }, h('span', { class: 'route-n exit' }, icon('flag', 12)), ctx.typeIcon(ctx.categoryOf(plan.end.m)), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, ctx.markerName(plan.end.m)))))
               : null,
           ),
-          h('p', { class: 'muted route-note' }, 'Chance at a stop: spawn chance of the spot times its loot chance. Lines are straight, so walls and rivers are not counted.'),
+          h('p', { class: 'muted route-note' }, 'Chance at a stop: spawn chance of the spot times its loot chance. Legs are drawn as the crow flies: walls and rivers are not counted.'),
         ]
       : null,
   );

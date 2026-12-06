@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids, icon, meter } from './dom.js';
+import { $, h, setKids, icon } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -79,19 +79,21 @@ const pins = new Map();
 const drawer = $('#drawer');
 // Ring colours, all in the same muted register so none shouts on the paper.
 // Each group of the legend has its own, so a filter can be found again on the map.
+// The ring of a pin says which family it belongs to: hues set far apart, and a second cue in the line itself.
 const GROUP_COLORS = {
-  Chests: '#dcb262',
-  'Dungeon and special': '#dcb262',
-  Furniture: '#a9b7c6',
-  Military: '#aab26f',
-  Medical: '#d0946b',
-  Profession: '#d0946b',
-  'Farm and wild': '#8dbb86',
-  Gathering: '#8dbb86',
-  'Corpses and graves': '#bdb5a6',
-  'Unidentified containers': '#bdb5a6',
+  Chests: '#e3b24a',
+  'Dungeon and special': '#b99be0',
+  Furniture: '#ece4d2',
+  Military: '#6fa3e0',
+  Medical: '#e08a5c',
+  Profession: '#e08a5c',
+  'Farm and wild': '#7cc276',
+  Gathering: '#7cc276',
+  'Corpses and graves': '#a39c90',
+  'Unidentified containers': '#a39c90',
   Enemies: '#d2523d',
 };
+const GROUP_RINGS = { Military: 'double', 'Dungeon and special': 'double', 'Farm and wild': 'dashed', Gathering: 'dashed', 'Unidentified containers': 'dashed' };
 const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '?', color: '#a59b8c', shape: 'round' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
 const markerName = (m) => m.title || categoryOf(m).name;
@@ -106,7 +108,7 @@ const picture = (name, cls) => h('img', { class: cls || null, src: `icons/${name
 const typeIcon = (cat, size = '') =>
   h(
     'span',
-    { class: `filter-icon ${cat.shape || 'round'}${cat.size ? ` ${cat.size}` : ''}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    { class: `filter-icon ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
     cat.img ? h('span', { class: 'type-pic' }, picture(cat.img)) : cat.icon,
   );
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
@@ -375,11 +377,11 @@ function pinIcon(m) {
   const step = routeStep(m.id);
   const el = h(
     'div',
-    { class: `pin ${cat.shape || 'round'}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
     m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
     enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
-    step ? h('span', { class: 'pin-step' }, String(step)) : null,
+    step ? h('span', { class: 'pin-step' }, String(step), step === '1' && !route.start ? h('small', null, 'Start') : null) : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
 }
@@ -404,7 +406,11 @@ function syncPins() {
   for (const [id, m] of visible) {
     if (pins.has(id)) continue;
     const pin = L.marker(toLatLng(m.x, m.y), { icon: pinIcon(m), riseOnHover: true, alt: pinLabel(m) });
-    pin.bindTooltip(h('span', null, pinLabel(m)), { direction: 'top', offset: [0, -14] });
+    pin.bindTooltip(h('span', null, pinLabel(m)), { direction: 'top', offset: [0, -20] });
+    // The open panel already names the selected point.
+    pin.on('tooltipopen', () => {
+      if (id === state.selectedId) pin.closeTooltip();
+    });
     pin.on('click', () => {
       if (!state.edit) select(id);
     });
@@ -490,7 +496,7 @@ function renderFilters() {
     'div',
     { class: 'filters-head' },
     h('h2', null, 'Legend'),
-    h('span', { class: 'filters-total' }, String([...counts.values()].reduce((a, b) => a + b, 0))),
+    h('span', { class: 'filters-total' }, ((n) => `${n} ${n === 1 ? 'point' : 'points'}`)([...counts.values()].reduce((a, b) => a + b, 0))),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, true) }, 'Show all'),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, false) }, 'Hide all'),
   );
@@ -947,6 +953,7 @@ function select(id, { fly = false } = {}) {
   }
   renderView(m);
   markSelected();
+  if (pins.has(id)) pins.get(id).closeTooltip();
   renderResults();
   writeHash();
   const latlng = toLatLng(m.x, m.y);
@@ -1091,7 +1098,6 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          l.chance !== null && l.chance !== undefined ? meter(l.chance, sorted[0].chance ?? 100) : null,
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
@@ -1227,6 +1233,9 @@ function renderView(m) {
     facts.push({ label: cat.locked ? 'Opens with' : 'Costs', value: h('span', { class: 'fact-key' }, key ? itemIcon(key) : icon('key', 16), itemLink(key, m.keyItem)) });
   } else if (cat.key) {
     facts.push({ label: 'When locked', value: h('span', { class: 'fact-key' }, itemOf(cat.key) ? itemIcon(itemOf(cat.key)) : icon('key', 16), itemLink(itemOf(cat.key), cat.key)) });
+  }
+  if (cat.spawnPoint && enemies.length) {
+    facts.push({ label: 'Enemies', value: String(enemies.length), hint: enemies.length === 1 ? 'kind noted here' : 'kinds noted here' });
   }
   if (!cat.spawnPoint && fromGame.length === 1) {
     const [t] = fromGame;
@@ -2285,6 +2294,7 @@ async function boot() {
     for (const cat of group.items) {
       // One colour for each group and a shape for each kind: round holds loot, a diamond is an enemy, a square is a place.
       if (GROUP_COLORS[group.group]) cat.color = GROUP_COLORS[group.group];
+      cat.ring = GROUP_RINGS[group.group] || '';
       cat.shape = cat.enemy || cat.spawnPoint || group.group === 'Enemies' ? 'diamond' : group.group === 'World' ? 'square' : 'round';
       // Small and large variants of the same container share a picture, so the pin itself is smaller or larger.
       cat.size = /^Small |\(small\)/.test(cat.name) ? 'sz-s' : /^Large |\(large\)/.test(cat.name) ? 'sz-l' : '';

@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids, icon, meter } from './dom.js';
+import { h, setKids, icon } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -234,7 +234,7 @@ export function renderItemPage(root, id, ctx) {
   const keyPoints = ctx.keyPoints(item);
 
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance, drops[0].chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'leader', 'aria-hidden': 'true' }), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -244,13 +244,15 @@ export function renderItemPage(root, id, ctx) {
           'div',
           { class: 'sub wide' },
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The bar compares each with the best source.'),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
           shortList(dropRows, 12, 'drops'),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
     u.madeBy.length ? h('div', { class: 'sub wide' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
-    u.vendors.length ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('p', null, u.vendors.map((v) => (v.role ? `${v.n} (${v.role})` : v.n)).join(', '))) : null,
+    u.vendors.length
+      ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('ul', { class: 'people' }, u.vendors.map((v) => h('li', null, h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)), h('span', { class: 'person' }, v.n, v.role ? h('small', null, v.role) : null)))))
+      : null,
     u.questReward.length
       ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, h('strong', null, q.n), ` (${q.npc}${q.m ? ', monthly' : ''})`))))
       : null,

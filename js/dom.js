@@ -72,12 +72,3 @@ export function icon(name, size = 18) {
   }
   return svg;
 }
-
-// A bar for a chance in a ranked list: its length is the chance compared with the best of the list.
-// There is no track behind it, so a full bar says "the best here", never "certain".
-export function meter(chance, best) {
-  const el = document.createElement('span');
-  el.className = 'meter';
-  el.style.setProperty('--p', `${Math.max(1.5, Math.min(100, (chance / Math.max(best, 0.0001)) * 100)).toFixed(1)}%`);
-  return el;
-}

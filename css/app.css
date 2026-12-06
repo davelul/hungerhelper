@@ -34,6 +34,7 @@
   --press: rgba(236, 229, 214, 0.09);
   --line: rgba(236, 229, 214, 0.085);
   --line-strong: rgba(236, 229, 214, 0.16);
+  --field: rgba(236, 229, 214, 0.3);
   --text: #ece5d6;
   --text-2: #c2baaa;
   --muted: #a39c8c;
@@ -292,8 +293,8 @@ main {
   width: 100%;
   height: 40px;
   padding: 0 38px 0 36px;
-  background: rgba(236, 229, 214, 0.045);
-  border: 1px solid transparent;
+  background: rgba(236, 229, 214, 0.03);
+  border: 1px solid var(--field);
   border-radius: var(--r);
   transition: background 0.15s, border-color 0.15s;
 }
@@ -654,9 +655,7 @@ a.result {
 }
 
 .filter.off .filter-icon {
-  background: transparent;
-  border-style: dashed;
-  opacity: 0.55;
+  opacity: 0.45;
 }
 
 .filter.off .filter-icon img {
@@ -710,7 +709,6 @@ a.result {
   width: 28px;
   height: 28px;
   background: radial-gradient(circle at 50% 46%, #62594b 0%, #3d372e 58%, #27231c 100%);
-  border: 1.5px solid var(--c, var(--line-strong));
   border-radius: 50%;
   font: 500 12px/1 var(--body);
   color: var(--muted);
@@ -753,7 +751,6 @@ a.result {
 .filter-icon.large {
   width: 48px;
   height: 48px;
-  border-width: 2px;
 }
 
 .filter-icon.large.square {
@@ -1031,13 +1028,47 @@ a.result {
   place-items: center;
   overflow: hidden;
   background: radial-gradient(circle at 50% 46%, #62594b 0%, #3d372e 58%, #27231c 100%);
-  border: 2px solid var(--c);
   border-radius: 50%;
   /* a paper edge sets the stamp off from the hatching, then a soft shadow */
   box-shadow: 0 0 0 1.5px rgba(245, 238, 223, 0.95), 0 3px 8px rgba(30, 24, 14, 0.5);
   font: 500 13px/1 var(--body);
   color: var(--text-2);
   transition: box-shadow 0.16s;
+}
+
+/* the ring of the family: a plain line, a double line (military, dungeon) or a broken line (gathered in the wild) */
+.pin-body::after,
+.filter-icon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 3px solid var(--c, var(--line-strong));
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.ring-double .pin-body::after {
+  border-width: 1.5px;
+  box-shadow: inset 0 0 0 1.5px #1d1a15, inset 0 0 0 3px var(--c);
+}
+
+.ring-dashed .pin-body::after,
+.filter-icon.ring-dashed::after {
+  mask: repeating-conic-gradient(from 3deg, #000 0 14deg, transparent 14deg 20deg);
+}
+
+.filter-icon::after {
+  border-width: 2px;
+}
+
+.filter-icon.ring-double::after {
+  border-width: 1px;
+  box-shadow: inset 0 0 0 1px #1d1a15, inset 0 0 0 2px var(--c);
+}
+
+.filter-icon.large::after {
+  border-width: 2.5px;
 }
 
 /* small and large variants of the same container: the stamp itself is smaller or larger */
@@ -1047,14 +1078,6 @@ a.result {
 
 .pin.sz-l {
   --z: 1.18;
-}
-
-#filters .filter-icon.sz-s {
-  transform: scale(0.78);
-}
-
-#filters .filter-icon.sz-l {
-  transform: scale(1.12);
 }
 
 .pin.square .pin-body {
@@ -1165,6 +1188,10 @@ a.result {
   box-shadow: 0 0 0 1px rgba(241, 234, 219, 0.7);
 }
 
+.pin.off-route .pin-body::after {
+  display: none;
+}
+
 .pin.off-route > :not(.pin-body),
 .pin.off-route .pin-icon,
 .pin.off-route::after {
@@ -1190,7 +1217,7 @@ a.result {
 }
 
 .leaflet-tooltip-top::before {
-  border-top-color: rgba(27, 24, 20, 0.7);
+  border-top-color: #f1eadb;
 }
 
 /* ---------------------------------------------------------- context menu */
@@ -1305,8 +1332,8 @@ a.result {
   width: 100%;
   height: 36px;
   padding: 0 12px;
-  background: rgba(236, 229, 214, 0.045);
-  border: 1px solid transparent;
+  background: rgba(236, 229, 214, 0.03);
+  border: 1px solid var(--field);
   border-radius: var(--r);
   font-size: 14px;
 }
@@ -1939,8 +1966,8 @@ dialog input {
   width: 100%;
   height: 38px;
   padding: 0 12px;
-  background: rgba(236, 229, 214, 0.04);
-  border: 1px solid var(--line);
+  background: rgba(236, 229, 214, 0.03);
+  border: 1px solid var(--field);
   border-radius: var(--r);
   font: 400 14.5px/1.4 var(--body);
   letter-spacing: 0;
@@ -2546,7 +2573,7 @@ dialog label {
 .page-plate .hero-facts .fact,
 .page-plate .hero-facts .fact + .fact {
   display: grid;
-  grid-template-columns: 104px auto minmax(0, 1fr);
+  grid-template-columns: 104px 80px minmax(0, 1fr);
   align-items: baseline;
   gap: 0 14px;
   padding: 13px 0;
@@ -2713,15 +2740,77 @@ dialog label {
 
 .sub.wide .drops li {
   break-inside: avoid;
+  min-height: 38px;
+  border-bottom: 0;
+}
+
+/* a ledger line: name, dotted leader, figure */
+.sub.wide .drop-name {
+  flex: none;
+  max-width: 70%;
+}
+
+.leader {
+  flex: 1;
+  min-width: 20px;
+  height: 1px;
+  margin: 9px 2px 0;
+  border-bottom: 1px dotted rgba(236, 229, 214, 0.34);
+}
+
+.people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.seal {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--accent-line);
+  border-radius: 50%;
+  font: 400 18px/1 var(--serif);
+  color: var(--accent);
+}
+
+.person small {
+  margin-left: 9px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .sub.wide .drops li:last-child {
-  border-bottom: 1px solid var(--line);
+  border-bottom: 0;
 }
 
 .sub.wide .cards {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0 72px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* a recipe as one ruled row: what it makes, what it needs, where it is learned */
+.sub.wide .card {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 310px;
+  gap: 0 36px;
+  align-items: start;
+}
+
+.sub.wide .card-head {
+  margin: 0;
+}
+
+.sub.wide .card-line {
+  margin: 4px 0 0;
 }
 
 .page-block > h2 {
@@ -2928,23 +3017,38 @@ body.route-open #filters {
 }
 
 .route-items li {
-  display: flex;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 46px 58px 24px;
+  gap: 0 10px;
   align-items: center;
-  gap: 10px;
   padding: 7px 0;
   border-bottom: 1px solid var(--line);
 }
 
 .route-cols {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px 58px 24px;
+  gap: 0 10px;
   margin-top: 18px !important;
-  padding-right: 34px;
   font: 500 11.5px/1.25 var(--body);
   letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+.route-cols span + span {
+  text-align: right;
+}
+
+.route-item-stops {
+  text-align: right;
+  font-size: 13.5px;
+  color: var(--text-2);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.route-items .loot-chance {
+  min-width: 0;
 }
 
 .route-cols + .route-items {
@@ -2980,7 +3084,8 @@ body.route-open #filters {
 
 .route-card-title {
   margin-top: 5px;
-  font: 400 25px/1.08 var(--serif);
+  font: 400 24px/1.1 var(--serif);
+  text-wrap: balance;
 }
 
 .route-card-note {
@@ -3000,7 +3105,8 @@ body.route-open #filters {
 }
 
 .route-items li.missing {
-  align-items: flex-start;
+  grid-template-columns: 26px minmax(0, 1fr) 24px;
+  align-items: start;
 }
 
 .route-items .item-icon {
@@ -3119,8 +3225,8 @@ body.route-open #filters {
 }
 
 .segmented button.active {
-  background: rgba(236, 229, 214, 0.12);
-  color: var(--text);
+  background: var(--accent);
+  color: #14120f;
 }
 
 /* station numbers: small paper plates with ink figures, on the map and in the list */
@@ -3149,6 +3255,23 @@ body.route-open #filters {
   font-size: 13.5px;
   box-shadow: 0 0 0 1.5px #f4eee0, 0 3px 8px rgba(30, 24, 14, 0.5);
   white-space: nowrap;
+}
+
+.pin-step small {
+  margin-left: 5px;
+  font: 600 9.5px/1 var(--body);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.pin-step:has(small) {
+  display: inline-flex;
+  align-items: center;
+  right: auto;
+  left: 50%;
+  top: -27px;
+  padding: 0 6px;
+  transform: translateX(-50%);
 }
 
 .route-start-wrap {
@@ -3200,9 +3323,20 @@ body.route-open #filters {
   }
 
   .page-plate,
-  .page-block,
-  .sub.wide .cards {
+  .page-block {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sub.wide .card {
+    display: block;
+  }
+
+  .sub.wide .card-head {
+    margin-bottom: 10px;
+  }
+
+  .sub.wide .card-line {
+    margin: 6px 0 0 57px;
   }
 
   .sub.wide .drops {
@@ -3570,6 +3704,25 @@ body.route-open #filters {
 
   body.legend-only .filters-head {
     padding-right: 44px;
+  }
+
+  /* fingers: 44px for anything tapped */
+  .drawer-head .icon-btn {
+    width: 42px;
+    height: 42px;
+    margin-top: -6px;
+  }
+
+  .drawer-head .icon-btn + .icon-btn {
+    margin-left: -16px;
+  }
+
+  .filter {
+    padding: 8px 10px;
+  }
+
+  .pin.sz-s {
+    --z: 0.92;
   }
 
   /* a point's sheet is for its loot: a low header, the two figures on one line */
