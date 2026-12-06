@@ -246,12 +246,64 @@ function markerGameItems(m) {
 
 const tokensOf = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
+// A spot of the game files cannot be edited, but people can add pictures and notes to it. Those are saved as a
+// point of their own that names the spot ("spot"), and shown as part of the spot instead of beside it.
+const spotNotes = new Map(); // id of the saved note -> id of the spot it sits on
+function spotFor(note) {
+  const same = (s) => s && s.game && s.mapId === note.mapId && s.categoryId === note.categoryId;
+  const named = state.markers.get(note.spot);
+  if (same(named) && Math.abs(named.x - note.x) < 0.0008 && Math.abs(named.y - note.y) < 0.0008) return named;
+  // A new reading of the game files numbers the spots anew: then the nearest spot of the same type takes the note.
+  let best = null;
+  let gap = 0.004;
+  for (const s of state.markers.values()) {
+    if (!same(s)) continue;
+    const d = Math.hypot(s.x - note.x, s.y - note.y);
+    if (d < gap) {
+      gap = d;
+      best = s;
+    }
+  }
+  return best;
+}
+// Takes a saved point in. Returns the point it shows as: itself, or the game spot it is a note on.
+function putMarker(m) {
+  adopt(m);
+  takeOut(m.id);
+  if (m.spot) {
+    const s = spotFor(m);
+    if (s && !s.note) {
+      s.note = m;
+      s.notes = m.notes || '';
+      s.media = m.media || [];
+      spotNotes.set(m.id, s.id);
+      pointsChanged();
+      return s;
+    }
+  }
+  // A note whose spot is gone from the game stays on the map as a point of its own.
+  state.markers.set(m.id, m);
+  pointsChanged();
+  return m;
+}
+function takeOut(id) {
+  const s = state.markers.get(spotNotes.get(id));
+  if (s) {
+    s.note = null;
+    s.notes = '';
+    s.media = [];
+  }
+  spotNotes.delete(id);
+  state.markers.delete(id);
+  pointsChanged();
+}
+
 // Returns null when the marker does not match, otherwise the loot rows that matched.
 // Words the point does not explain itself (name, type, notes, key) must all be in one item name,
 // so "gold bar" finds Gold Bar and not every point with some gold and some bar.
 const gameMatches = { query: null, memo: new Map() };
 function matchMarker(m, tokens) {
-  if (!m.game) return matchOne(m, tokens);
+  if (!m.game || m.notes) return matchOne(m, tokens);
   // Game spots of one type in one place answer a search alike: work it out once.
   const query = tokens.join(' ');
   if (gameMatches.query !== query) {
@@ -360,7 +412,7 @@ function initMap() {
     size: () => mapSize,
     style: (m) => {
       const cat = innerOf(m).length === 1 ? innerOf(m)[0] : categoryOf(m);
-      return { color: categoryOf(m).color, shape: cat.shape || 'round' };
+      return { color: categoryOf(m).color, shape: cat.shape || 'round', noted: Boolean(m.note) };
     },
     label: (m) => h('span', null, pinLabel(m)),
   });
@@ -500,7 +552,7 @@ function pinIcon(m) {
   const step = routeStep(m.id);
   const el = h(
     'div',
-    { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
+    { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${(m.media && m.media.length) || (m.game && m.notes) ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
     !step && m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
     !step && inner.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(inner.length)) : null,
@@ -746,14 +798,17 @@ function renderResults() {
   }
   const best = (r) => Math.max(-1, ...r.hits.map((l) => l.chance ?? -1));
   // The spots of the game files come by the hundred: one row for each type, with how many there are.
+  // A spot whose own note holds a word of the search is listed by itself, like a point of your own.
+  const byNote = (m) => Boolean(m.game && m.notes && tokens.some((t) => m.notes.toLowerCase().includes(t)));
+  const grouped = (x) => x.m.game && !byNote(x.m);
   const kinds = new Map();
-  for (const r of here.filter((x) => x.m.game)) {
+  for (const r of here.filter(grouped)) {
     const cat = innerOf(r.m).length === 1 ? innerOf(r.m)[0] : categoryOf(r.m);
     if (!kinds.has(cat.id)) kinds.set(cat.id, { cat, n: 0, hits: r.hits });
     kinds.get(cat.id).n += 1;
   }
-  const spotCount = here.filter((x) => x.m.game).length;
-  here = here.filter((x) => !x.m.game);
+  const spotCount = here.filter(grouped).length;
+  here = here.filter((x) => !grouped(x));
   here.sort((a, b) => best(b) - best(a) || markerName(a.m).localeCompare(markerName(b.m)));
   const kindList = [...kinds.values()].sort((a, b) => best(b) - best(a) || b.n - a.n || a.cat.name.localeCompare(b.cat.name));
   const kindRows = (state.showAllKinds ? kindList : kindList.slice(0, 10)).map(({ cat, n, hits }) => {
@@ -793,8 +848,8 @@ function renderResults() {
       h(
         'span',
         { class: 'result-text' },
-        h('span', { class: 'result-title' }, markerName(m)),
-        h('span', { class: 'result-sub' }, [m.title ? cat.name : null, innerNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
+        h('span', { class: 'result-title' }, m.game && innerOf(m).length === 1 ? shortName(innerOf(m)[0]) : markerName(m)),
+        h('span', { class: 'result-sub' }, [m.title ? cat.name : null, m.game ? null : innerNames(m) || null, placeOf(m) || areaOf(m), byNote(m) ? m.notes : null, top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
       top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, chance(formatChance(top.chance), top.chance)) : null,
@@ -1228,8 +1283,8 @@ function onPinContextMenu(id, e) {
       item('Open details', () => select(id)),
       m.game
         ? store.canEdit()
-          ? item('Add a point of your own here', () => startNew(m.categoryId, { x: m.x, y: m.y }, m))
-          : null
+          ? [item(noteLabel(m), () => startSpotNote(m)), item('Add a point of your own here', () => startNew(m.categoryId, { x: m.x, y: m.y }, m))]
+          : item('Sign in to add a picture or a note', openSignIn)
         : store.canEdit()
           ? [
               item('Edit', () => {
@@ -1324,8 +1379,8 @@ function openPointMenu(m, anchor) {
       item('Copy link', 'link', () => copyLink(m)),
       m.game
         ? store.canEdit()
-          ? item('Add a point of your own here', 'pin', () => startNew(m.categoryId, { x: m.x, y: m.y }, m))
-          : null
+          ? [item(noteLabel(m), 'edit', () => startSpotNote(m)), item('Add a point of your own here', 'pin', () => startNew(m.categoryId, { x: m.x, y: m.y }, m))]
+          : item('Sign in to add a picture or a note', 'edit', openSignIn)
         : store.canEdit()
           ? [item('Edit', 'edit', () => startEdit(m)), item('Delete', 'trash', () => deleteMarker(m.id), 'danger')]
           : item('Sign in to edit', 'edit', openSignIn),
@@ -1671,7 +1726,10 @@ function renderView(m) {
         'footer',
         { class: 'drawer-foot' },
         page ? h('a', { class: 'foot-link', href: page }, cat.enemy ? (cat.boss ? 'Where it spawns and the quests that need it' : 'Where it spawns') : `All about ${face.spawner || face.loose ? 'this kind' : `the ${shortName(face)}`}`, icon('next', 14)) : null,
-        m.game ? h('p', { class: 'foot-note' }, `This spot is read from the game files${gameDate() ? `, ${gameDate()}` : ''}. It cannot be edited${store.canEdit() ? ', but you can add a point of your own on it from the menu above.' : '.'}`) : fromGame.length ? h('p', { class: 'foot-note' }, `Loot read from the game files${gameDate() ? `, ${gameDate()}` : ''}.`) : null,
+        m.game
+          ? h('button', { type: 'button', class: 'foot-link foot-add', onclick: () => (store.canEdit() ? startSpotNote(m) : openSignIn()) }, icon(m.note ? 'edit' : 'plus', 14), store.canEdit() ? noteLabel(m) : 'Sign in to add a picture or a note')
+          : null,
+        m.game ? h('p', { class: 'foot-note' }, `This spot is read from the game files${gameDate() ? `, ${gameDate()}` : ''}. Pictures and notes on it are added by people.`) : fromGame.length ? h('p', { class: 'foot-note' }, `Loot read from the game files${gameDate() ? `, ${gameDate()}` : ''}.`) : null,
       ),
     ),
   );
@@ -1899,22 +1957,34 @@ function startEdit(m) {
   beginEdit(clone(m), false);
 }
 
-function beginEdit(marker, isNew) {
+// Pictures and notes on a spot of the game files: a short form, saved as a note that names the spot.
+const noteLabel = (spot) => (spot.note ? 'Edit pictures and notes' : 'Add a picture or a note');
+function startSpotNote(spot) {
+  if (state.edit && !cancelEdit()) return;
+  if (state.selectedId !== spot.id) select(spot.id);
+  const marker = spot.note
+    ? clone(spot.note)
+    : { id: crypto.randomUUID(), mapId: spot.mapId, x: spot.x, y: spot.y, categoryId: spot.categoryId, title: '', spawnChance: null, keyItem: spot.keyItem || null, enemies: [...(spot.enemies || [])], quest: null, notes: '', loot: [], media: [], spot: spot.id };
+  beginEdit(marker, !spot.note, spot);
+}
+
+function beginEdit(marker, isNew, spot = null) {
   marker.loot = marker.loot || [];
   marker.media = marker.media || [];
   state.edit = {
     marker,
     isNew,
+    spot,
     original: clone(marker),
     originalMedia: clone(marker.media),
     categoryLoot: clone(state.categoryLoot[marker.categoryId] || []),
     categoryLootDirty: false,
-    dirty: isNew,
+    dirty: isNew && !spot,
     pending: new Map(),
     renderMedia: () => {},
   };
   syncPins();
-  attachDraftPin();
+  if (!spot) attachDraftPin();
   renderEdit();
   renderHint();
   revealOnMap(toLatLng(marker.x, marker.y));
@@ -1963,7 +2033,11 @@ function cancelEdit() {
   if (!edit) return true;
   if (edit.dirty && !window.confirm('Discard your changes to this point?')) return false;
   endEdit();
-  if (edit.isNew) closeDrawer();
+  if (edit.spot && state.markers.has(edit.spot.id)) {
+    state.selectedId = edit.spot.id;
+    renderView(state.markers.get(edit.spot.id));
+    markSelected();
+  } else if (edit.isNew) closeDrawer();
   else {
     const m = state.markers.get(edit.marker.id);
     if (m) {
@@ -2060,6 +2134,11 @@ function renderEdit() {
 
   const renderHead = () => {
     const cat = categoryOf(m);
+    if (edit.spot) {
+      const lone = innerOf(edit.spot).length === 1 ? innerOf(edit.spot)[0] : null;
+      headSlot.replaceChildren(drawerHeader(lone || cat, lone ? shortName(lone) : cat.spawner ? shortName(cat) : cat.name, 'Pictures and notes on this spot', cancelEdit));
+      return;
+    }
     headSlot.replaceChildren(drawerHeader(cat, edit.isNew ? `New ${cat.name.toLowerCase()}` : `Edit ${markerName(edit.original)}`, 'Drag the pin to move it', cancelEdit));
   };
 
@@ -2294,7 +2373,8 @@ function renderEdit() {
     h('span', null, 'Click, drop files here, or paste with Ctrl+V'),
   );
 
-  const saveBtn = h('button', { type: 'submit', class: 'btn primary' }, edit.isNew ? 'Add point' : 'Save');
+  const saveBtn = h('button', { type: 'submit', class: 'btn primary' }, edit.isNew && !edit.spot ? 'Add point' : 'Save');
+  const only = (field) => (edit.spot ? null : field);
 
   const form = h(
     'form',
@@ -2308,7 +2388,7 @@ function renderEdit() {
     h(
       'div',
       { class: 'drawer-body' },
-      h(
+      only(h(
         'label',
         { class: 'field' },
         'Type',
@@ -2330,8 +2410,8 @@ function renderEdit() {
             h('optgroup', { label: g.group }, g.items.map((c) => h('option', { value: c.id, selected: c.id === m.categoryId }, c.name))),
           ),
         ),
-      ),
-      h(
+      )),
+      only(h(
         'label',
         { class: 'field' },
         'Name (optional)',
@@ -2345,11 +2425,11 @@ function renderEdit() {
             touch();
           },
         }),
-      ),
-      innerField,
-      h('label', { class: 'field' }, spawnLabel, spawnInput),
-      keyField,
-      questField,
+      )),
+      only(innerField),
+      only(h('label', { class: 'field' }, spawnLabel, spawnInput)),
+      only(keyField),
+      only(questField),
       h('div', { class: 'field' }, h('span', null, 'Screenshots and clips'), mediaSlot, dropzone, fileInput,
         h(
           'div',
@@ -2368,16 +2448,16 @@ function renderEdit() {
           ),
         ),
       ),
-      h('div', { class: 'field' }, h('span', null, 'Loot at this spot'), lootEditor(m.loot, touch)),
-      sharedSlot,
+      only(h('div', { class: 'field' }, h('span', null, 'Loot at this spot'), lootEditor(m.loot, touch))),
+      only(sharedSlot),
       h(
         'label',
         { class: 'field' },
         'Notes',
         h('textarea', {
-          rows: 3,
+          rows: edit.spot ? 5 : 3,
           value: m.notes,
-          placeholder: 'How to get there, what to watch out for…',
+          placeholder: edit.spot ? 'Where exactly it is, how to get there, what to watch out for…' : 'How to get there, what to watch out for…',
           oninput: (e) => {
             m.notes = e.target.value;
             touch();
@@ -2390,7 +2470,7 @@ function renderEdit() {
       { class: 'drawer-actions' },
       saveBtn,
       h('button', { type: 'button', class: 'btn', onclick: cancelEdit }, 'Cancel'),
-      edit.isNew ? null : h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, 'Delete'),
+      edit.isNew ? null : h('button', { type: 'button', class: 'btn danger', onclick: () => deleteMarker(m.id) }, edit.spot ? 'Remove' : 'Delete'),
     ),
   );
 
@@ -2409,7 +2489,7 @@ function renderEdit() {
 
   drawer.hidden = false;
   drawer.replaceChildren(headSlot, form);
-  if (edit.isNew) form.querySelector('input[type="text"]').focus({ preventScroll: true });
+  if (edit.isNew && !edit.spot) form.querySelector('input[type="text"]').focus({ preventScroll: true });
 }
 
 async function saveEdit(button) {
@@ -2423,9 +2503,22 @@ async function saveEdit(button) {
       const pending = edit.pending.get(item.id);
       media.push(pending ? await store.uploadMedia(pending.blob, item.kind, m.id, pending.thumb) : item);
     }
+    // A note on a game spot with nothing left in it is taken away instead of saved empty.
+    if (edit.spot && !media.length && !m.notes.trim()) {
+      if (!edit.isNew) {
+        await store.deleteMarker(m.id);
+        takeOut(m.id);
+      }
+      for (const old of edit.originalMedia) store.deleteMedia(old).catch(() => {});
+      endEdit();
+      refreshPin(edit.spot.id);
+      select(edit.spot.id);
+      toast(edit.isNew ? 'Nothing to save' : 'Pictures and notes removed');
+      return;
+    }
     const saved = await store.saveMarker({ ...m, title: m.title.trim(), notes: m.notes.trim(), loot: cleanLoot(m.loot), media });
-    state.markers.set(saved.id, saved);
-    pointsChanged();
+    const shown = putMarker(saved);
+    if (shown !== saved) refreshPin(shown.id);
 
     if (edit.categoryLootDirty) {
       const loot = cleanLoot(edit.categoryLoot);
@@ -2439,25 +2532,33 @@ async function saveEdit(button) {
     endEdit();
     refreshKnownItems();
     renderFilters();
-    select(saved.id);
-    toast(edit.isNew ? 'Point added' : 'Saved');
+    select(shown.id);
+    toast(edit.isNew && !edit.spot ? 'Point added' : 'Saved');
   } catch (err) {
     console.error(err);
     toast(`Could not save: ${err.message || err}`, 'error');
     button.disabled = false;
-    button.textContent = edit.isNew ? 'Add point' : 'Save';
+    button.textContent = edit.isNew && !edit.spot ? 'Add point' : 'Save';
   }
 }
 
 async function deleteMarker(id) {
-  const m = state.markers.get(id);
-  if (!m || !window.confirm(`Delete "${markerName(m)}"? This cannot be undone.`)) return;
+  // A note on a game spot is not on the map itself: it is found through its spot.
+  const spot = state.markers.get(spotNotes.get(id));
+  const m = spot ? spot.note : state.markers.get(id);
+  if (!m || !window.confirm(spot ? 'Remove the pictures and notes from this spot? This cannot be undone.' : `Delete "${markerName(m)}"? This cannot be undone.`)) return;
   try {
     await store.deleteMarker(id);
     for (const item of m.media || []) store.deleteMedia(item).catch(() => {});
-    state.markers.delete(id);
-    pointsChanged();
+    takeOut(id);
     if (state.edit && state.edit.marker.id === id) endEdit();
+    if (spot) {
+      refreshPin(spot.id);
+      select(spot.id);
+      renderFilters();
+      toast('Pictures and notes removed');
+      return;
+    }
     if (state.selectedId === id) closeDrawer();
     syncPins();
     refreshKnownItems();
@@ -2482,8 +2583,10 @@ const blobToDataUrl = (blob) =>
 
 async function exportData() {
   const markers = [];
-  for (const m of state.markers.values()) {
-    if (m.game) continue;
+  for (const point of state.markers.values()) {
+    // A game spot is not exported, the pictures and notes people put on it are.
+    const m = point.game ? point.note : point;
+    if (!m) continue;
     const media = [];
     for (const item of m.media || []) {
       if (item.blobId) {
@@ -2544,9 +2647,9 @@ async function importData(file) {
         notes: String(raw.notes || ''),
         loot: cleanLoot(Array.isArray(raw.loot) ? raw.loot : []),
         media,
+        ...(typeof raw.spot === 'string' && /^s-[\w-]{1,80}$/.test(raw.spot) ? { spot: raw.spot } : {}),
       });
-      state.markers.set(saved.id, saved);
-      pointsChanged();
+      putMarker(saved);
       count += 1;
     }
     for (const [categoryId, loot] of Object.entries(payload.categoryLoot || {})) {
@@ -3157,12 +3260,10 @@ function onStoreEvent(event) {
     }
   } else if (event.type === 'marker-upsert') {
     const editing = state.edit && state.edit.marker.id === event.marker.id;
-    state.markers.set(event.marker.id, adopt(event.marker));
-    pointsChanged();
-    if (!editing) refreshPin(event.marker.id);
+    const shown = putMarker(event.marker);
+    if (!editing) refreshPin(shown.id);
   } else if (event.type === 'marker-delete') {
-    state.markers.delete(event.id);
-    pointsChanged();
+    takeOut(event.id);
     if (state.selectedId === event.id && !state.edit) closeDrawer();
     syncPins();
   }
@@ -3448,8 +3549,7 @@ async function boot() {
 
   try {
     const [markers, categoryLoot] = await Promise.all([store.listMarkers(), store.getCategoryLoot()]);
-    for (const m of markers) state.markers.set(m.id, adopt(m));
-    pointsChanged();
+    for (const m of markers) putMarker(m);
     state.categoryLoot = categoryLoot;
     state.loaded = true;
   } catch (err) {

@@ -6672,44 +6672,7 @@ body.resizing #drawer {
   margin-top: 16px;
 }
 
-/* ------------------------------------------------- the backdrop */
-
-/* One engraved sheet lies behind the whole site: herbs, vials and bees, a shade above the ground. It is painted once on
-   the shell, which never scrolls, and the menu, the pages and the stage of the map let it through. */
-:root {
-  --art: url('../brand/backdrop.webp');
-}
-
-#app {
-  background: var(--bg) var(--art) center / cover no-repeat;
-}
-
-/* the menu is a step quieter than the page beside it */
-#sidebar {
-  background: rgba(13, 12, 10, 0.5);
-}
-
-.page {
-  background: none;
-}
-
-/* a bar that content scrolls under keeps its own ground */
-.page-bar {
-  background: rgba(16, 15, 13, 0.92);
-  backdrop-filter: blur(10px);
-}
-
-/* around the sheet of the map the backdrop shows, darker toward the edges so the sheet stays the bright thing */
-#map {
-  background: radial-gradient(110% 85% at 50% 40%, rgba(11, 10, 9, 0.1) 0%, rgba(11, 10, 9, 0.5) 60%, rgba(11, 10, 9, 0.82) 100%);
-}
-
-/* the panel lies over the map, so it carries its own piece of the sheet */
-#drawer {
-  background:
-    linear-gradient(rgba(16, 15, 13, 0.45), rgba(16, 15, 13, 0.45)),
-    var(--bg) var(--art) center / cover no-repeat;
-}
+/* ------------------------------------------------- the details panel on a phone */
 
 @media (max-width: 760px) {
   /* on a phone a fact is a label and its figure on one line, two to a row; the label is never cut */
@@ -6756,19 +6719,19 @@ body.resizing #drawer {
   #drawer .facts .fact.is-key dd {
     font-size: 14px;
   }
-
-  /* on a phone the menu slides over the page */
-  #sidebar {
-    background:
-      linear-gradient(rgba(13, 12, 10, 0.5), rgba(13, 12, 10, 0.5)),
-      var(--bg) var(--art) center / cover no-repeat;
-  }
 }
 
-@media (prefers-contrast: more) {
-  #app,
-  #drawer,
-  #sidebar {
-    background-image: none;
-  }
+/* ------------------------------------------------- pictures and notes on a game spot */
+
+/* the way in sits with the link to the type page: one quiet line, the same hand */
+button.foot-link {
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
+
+.foot-add .ico {
+  flex: none;
+}
+

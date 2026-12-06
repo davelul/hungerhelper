@@ -13,6 +13,7 @@ export function createSpotLayer(map, opts) {
   const tip = L.tooltip({ direction: 'top', offset: [0, -9], className: 'spot-tip', opacity: 1 });
   let spots = [];
   let batches = [];
+  let noted = [];
   let dim = false;
   let hover = null;
   let drawn = { center: null, zoom: 0 };
@@ -74,6 +75,20 @@ export function createSpotLayer(map, opts) {
       }
       pen.fillStyle = batch.color;
       pen.fill();
+      pen.stroke();
+    }
+    // A spot that people have put a picture or a note on wears a paper ring.
+    if (noted.length) {
+      pen.beginPath();
+      for (const m of noted) {
+        const x = f.ax + m.x * f.sx;
+        const y = f.ay + m.y * f.sy;
+        if (x < -edge || y < -edge || x > size.x + edge || y > size.y + edge) continue;
+        pen.moveTo(x + r + 2.6, y);
+        pen.arc(x, y, r + 2.6, 0, Math.PI * 2);
+      }
+      pen.lineWidth = 1.6;
+      pen.strokeStyle = PAPER;
       pen.stroke();
     }
     pen.globalAlpha = 1;
@@ -146,8 +161,10 @@ export function createSpotLayer(map, opts) {
       spots = list;
       dim = dimmed;
       const groups = new Map();
+      noted = [];
       for (const m of list) {
         const s = opts.style(m);
+        if (s.noted) noted.push(m);
         const key = `${s.color}|${s.shape}`;
         if (!groups.has(key)) groups.set(key, { color: s.color, shape: s.shape, list: [] });
         groups.get(key).list.push(m);

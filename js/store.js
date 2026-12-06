@@ -130,13 +130,14 @@ export class LocalStore extends Emitter {
 
 const BUCKET = 'media';
 
-// Extra fields of a point (the key it costs to open, the enemies of a spawn, the quest it belongs to) travel as one { kind: 'meta' } entry in
+// Extra fields of a point (the key it costs to open, the enemies of a spawn, the quest it belongs to, the game spot it is a note on) travel as one { kind: 'meta' } entry in
 // the media column. That way a new field needs no change to the database.
 const metaOf = (m) => {
   const meta = {};
   if (m.keyItem) meta.keyItem = m.keyItem;
   if (m.enemies && m.enemies.length) meta.enemies = m.enemies;
   if (m.quest) meta.quest = m.quest;
+  if (m.spot) meta.spot = m.spot;
   return Object.keys(meta).length ? [{ kind: 'meta', ...meta }] : [];
 };
 const readMeta = (media) => (media || []).find((x) => x && x.kind === 'meta') || {};
@@ -169,6 +170,8 @@ const fromRow = (r) => ({
   keyItem: readMeta(r.media).keyItem || null,
   enemies: Array.isArray(readMeta(r.media).enemies) ? readMeta(r.media).enemies : [],
   quest: typeof readMeta(r.media).quest === 'string' ? readMeta(r.media).quest : null,
+  // a note on a spot of the game files names the spot it sits on
+  ...(typeof readMeta(r.media).spot === 'string' ? { spot: readMeta(r.media).spot } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
