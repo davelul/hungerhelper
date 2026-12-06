@@ -12,7 +12,9 @@ Not affiliated with or endorsed by GOOD FUN CORPORATION. Map artwork belongs to 
 - Each point can have a name, a spawn chance, a loot list with chances, screenshots, clips and notes.
 - A loot list can also be shared by every point of a type, for example everything a cabinet can contain.
 - Search for an item such as `eggs` to see every point that can hold it, on every map.
-- Filters per type, and a link you can copy for any point.
+- Enemy spawns: a point of the type "Enemy spawn" lists which enemies can appear there and shows what each of them drops.
+- A legend with a filter per type, and a link you can copy for any point.
+- A route planner and a page per item (see below).
 
 ## Running it
 
@@ -24,7 +26,7 @@ python3 -m http.server 8000
 
 Then open <http://localhost:8000>.
 
-On GitHub Pages: Settings > Pages > Deploy from a branch > `main` / root.
+On GitHub Pages the site is deployed by `.github/workflows/pages.yml` on every push to `main` (Settings > Pages > Source: GitHub Actions).
 
 ## Where points are saved
 
@@ -50,11 +52,17 @@ Points made in local mode can be moved over: Export in local mode, switch to sha
 - `data/loot.json` holds the container and enemy types with their loot tables, item chances and spawn chances. It is generated from the game's own data, so regenerate it after a game patch instead of editing it by hand. A type's `spawn` is the default for that type; a single spot in the game can differ.
 - `data/items.json` lists every item with its description, rarity, base value and picture, plus the recipes, quests, cosmetics, shops and gathering spots that use it. `icons/` holds the item pictures. Both are generated from the game's own data, like `loot.json`. A type's `img` names the picture shown on the map; the game has no picture of a container, so a type borrows the picture of an item that fits it.
 - An item has its own page at `#/item/<id>`, for example `#/item/bronze-key`.
-- A type with `badge` shows a second small picture of what is inside, and a type with `locked` (doors, dungeon entrances) asks for the key it needs.
+- A type with `locked` (doors, dungeon entrances) asks for the key it needs, and a type with `spawnPoint` (Enemy spawn) asks which enemies appear there. Both are kept with the point, next to its media, so they need no change to the database.
 - The route planner (`js/route.js`) takes a list of items, picks the placed points on the current map that can hold them (spawn chance times loot chance) and orders them into the shortest straight-line walk.
 
 Positions are stored as fractions of the map image, so a map image can be replaced by a sharper one with the same framing without moving any points.
 
+## Design
+
+The look is kept in `css/app.css`: a near-black ground, one cream and one gold, and paper "plates" (point header, route summary, item hero) that echo the title plate engraved on the maps. Text is set in Newsreader and names in Instrument Serif; both fonts are served from `vendor/fonts/`.
+
+A pin is a dark stamp with the type's picture. Its shape tells the class (round for containers, a diamond for enemies, a square for extractions, doors and quests), and the colour and style of its ring tell the group: a plain ring, a double ring for military and dungeon types, a broken ring for things gathered in the wild. Small and large kinds of one container are drawn smaller and larger. These are set in `GROUP_COLORS` and `GROUP_RINGS` in `js/app.js`.
+
 ## Credits
 
-[Leaflet](https://leafletjs.com) (BSD-2-Clause) and [supabase-js](https://github.com/supabase/supabase-js) (MIT), both included in `vendor/`.
+[Leaflet](https://leafletjs.com) (BSD-2-Clause) and [supabase-js](https://github.com/supabase/supabase-js) (MIT), and the fonts [Newsreader](https://github.com/productiontype/Newsreader) and [Instrument Serif](https://github.com/Instrument/instrument-serif) (both SIL Open Font License), all included in `vendor/`.

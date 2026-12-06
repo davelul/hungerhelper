@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids } from './dom.js';
+import { h, setKids, icon, chance } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -21,6 +21,9 @@ export async function loadItems() {
     byId.set(item.id, item);
     const key = item.n.toLowerCase();
     if (!byName.has(key)) byName.set(key, item);
+    // The game writes "Cook Recipe - Brioche"; set it with a proper dash and keep the old spelling findable.
+    item.n = dash(item.n);
+    if (!byName.has(item.n.toLowerCase())) byName.set(item.n.toLowerCase(), item);
   });
   for (const r of data.recipes) {
     use(r.o).madeBy.push(r);
@@ -131,7 +134,7 @@ export function initItemTips() {
 // One item with its picture, as a link.
 function ref(i, count) {
   const item = catalogue.items[i];
-  return h('span', { class: 'item-ref' }, itemIcon(item), h('span', null, count ? `${times(count)} ` : '', itemLink(item)));
+  return h('span', { class: 'item-ref' }, itemIcon(item), count ? h('span', { class: 'qty' }, times(count)) : null, itemLink(item));
 }
 
 const skillLine = (r) => `${r.p.join(', ') || 'Any profession'} · skill ${r.l || 0} (${RANKS[Math.min(4, Math.floor((r.l || 0) / 75))]})`;
@@ -146,9 +149,9 @@ function recipeCard(r, self) {
       'div',
       { class: 'card-line' },
       h('span', { class: 'card-label' }, 'Needs'),
-      h('span', { class: 'refs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', null, `${times(c)} ${catalogue.items[i].n}`)) : ref(i, c))) : 'Nothing listed in the game files'),
+      h('span', { class: 'refs needs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', { class: 'qty' }, times(c)), h('span', null, catalogue.items[i].n)) : ref(i, c))) : 'Nothing listed in the game files'),
     ),
-    r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Recipe'), h('span', { class: 'refs' }, ref(r.by))) : null,
+    r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Learned from'), h('span', { class: 'refs' }, h('span', { class: 'item-ref' }, itemIcon(catalogue.items[r.by]), itemLink(catalogue.items[r.by], catalogue.items[r.by].n.split(' \u2013 ')[0])))) : null,
   );
 }
 
@@ -196,7 +199,7 @@ function searchBox() {
       if (e.key === 'Enter' && first) first.click();
     },
   });
-  return h('div', { class: 'page-search' }, input, results);
+  return h('div', { class: 'page-search' }, icon('search', 16), input, results);
 }
 
 // Items whose name holds every word, names that start with the query first.
@@ -211,14 +214,18 @@ export function searchItems(words, limit) {
   return out.slice(0, limit).map((x) => x.item);
 }
 
+// The game writes names as "Maker - Thing"; set them with a proper dash.
+const dash = (s) => String(s).replace(/ - /g, ' \u2013 ');
 const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
 
 // ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item), onPlan(item) }
 export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
-  const back = h('button', { type: 'button', class: 'btn', onclick: ctx.onBack }, '← Back to the map');
+  const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), 'Back to the map');
+  const mark = () => h('a', { class: 'page-mark', href: '#/', 'aria-label': 'Hunger Helper, back to the map', onclick: (e) => { e.preventDefault(); ctx.onBack(); } }, 'Hunger ', h('em', null, 'Helper'));
+  const bar = () => h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, mark(), searchBox()));
   if (!item) {
-    setKids(root, h('div', { class: 'page-inner' }, h('header', { class: 'page-bar' }, back, searchBox()), h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
+    setKids(root, bar(), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
   }
   const u = uses[item.ix] || blank();
@@ -226,8 +233,8 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
-  const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+  const dropRows = drops.map(({ cat, chance: value, always }) =>
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value)),
   );
   const find = section(
     'Where to find it',
@@ -235,21 +242,17 @@ export function renderItemPage(root, id, ctx) {
     drops.length
       ? h(
           'div',
-          { class: 'sub' },
+          { class: 'sub wide' },
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
-          shortList(dropRows, 10, 'drops'),
-          h(
-            'div',
-            { class: 'page-actions' },
-            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onShowOnMap(item) }, 'Show the spots on the map'),
-            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onPlan(item) }, 'Add to the route planner'),
-          ),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The line under a figure shows its size on a square-root scale: the full line is 100%.'),
+          shortList(dropRows, 12, 'drops'),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
-    u.madeBy.length ? h('div', { class: 'sub' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
-    u.vendors.length ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('p', null, u.vendors.map((v) => (v.role ? `${v.n} (${v.role})` : v.n)).join(', '))) : null,
+    u.madeBy.length ? h('div', { class: 'sub wide' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
+    u.vendors.length
+      ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('ul', { class: 'people' }, u.vendors.map((v) => h('li', null, h('span', { class: 'seal', 'aria-hidden': 'true' }, v.n.slice(0, 1)), h('span', { class: 'person' }, v.n, v.role ? h('small', null, v.role) : null)))))
+      : null,
     u.questReward.length
       ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, h('strong', null, q.n), ` (${q.npc}${q.m ? ', monthly' : ''})`))))
       : null,
@@ -257,17 +260,17 @@ export function renderItemPage(root, id, ctx) {
     u.cost ? h('div', { class: 'sub' }, h('h3', null, 'Costs'), h('div', { class: 'refs' }, u.cost.map(([i, c]) => ref(i, c)))) : null,
   );
 
-  const cosRows = u.cosmetics.map(({ c, count }) => h('li', null, `${times(count)} for `, c.o !== undefined ? itemLink(catalogue.items[c.o], c.n) : h('strong', null, c.n), h('small', null, ` ${c.k}`)));
+  const cosRows = u.cosmetics.map(({ c, count }) => h('li', null, `${times(count)} for `, c.o !== undefined ? itemLink(catalogue.items[c.o], dash(c.n)) : h('strong', null, dash(c.n)), h('small', null, ` ${c.k}`)));
   const used = section(
     'What it is used for',
     null,
     u.usedIn.length
-      ? h('div', { class: 'sub' }, h('h3', null, u.usedIn.length === 1 ? 'Ingredient in 1 recipe' : `Ingredient in ${u.usedIn.length} recipes`), h('ul', { class: 'cards' }, u.usedIn.map(({ r }) => recipeCard(r, item.ix))))
+      ? h('div', { class: 'sub wide' }, h('h3', null, u.usedIn.length === 1 ? 'Ingredient in 1 recipe' : `Ingredient in ${u.usedIn.length} recipes`), h('ul', { class: 'cards' }, u.usedIn.map(({ r }) => recipeCard(r, item.ix))))
       : null,
-    u.teaches.length ? h('div', { class: 'sub' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
+    u.teaches.length ? h('div', { class: 'sub wide' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
     u.unlocks.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocks'), h('div', { class: 'refs' }, u.unlocks.map((i) => ref(i)))) : null,
     u.questNeed.length
-      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t, h('small', null, ` ${questName(q)}`)))))
+      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t.replace(/(\d)x\b/g, '$1\u00d7'), h('small', null, ` ${questName(q)}`)))))
       : null,
     opens.length || keyPoints
       ? h(
@@ -281,22 +284,49 @@ export function renderItemPage(root, id, ctx) {
     cosRows.length ? h('div', { class: 'sub' }, h('h3', null, cosRows.length === 1 ? 'Material for 1 cosmetic' : `Material for ${cosRows.length} cosmetics`), shortList(cosRows, 8, 'plain')) : null,
   );
 
+  // The three figures beside the name: the best place to look, how much it is used, what it is worth.
+  const heroFacts = [];
+  if (drops.length) heroFacts.push({ label: 'Best source', value: ctx.formatChance(drops[0].chance), hint: `${drops[0].cat.name}${drops.length > 1 ? `, and ${drops.length - 1} more` : ''}` });
+  else if (u.madeBy.length) heroFacts.push({ label: 'Source', value: 'Crafted', hint: u.madeBy[0].p.join(', ') || 'any profession' });
+  else if (u.vendors.length) heroFacts.push({ label: 'Source', value: 'Shop', hint: u.vendors[0].n });
+  const useCount = u.usedIn.length + u.questNeed.length + u.cosmetics.length;
+  if (useCount) heroFacts.push({ label: 'Used in', value: String(useCount), hint: [u.usedIn.length ? `${u.usedIn.length} ${u.usedIn.length === 1 ? 'recipe' : 'recipes'}` : null, u.questNeed.length ? `${u.questNeed.length} quest ${u.questNeed.length === 1 ? 'step' : 'steps'}` : null, u.cosmetics.length ? `${u.cosmetics.length} ${u.cosmetics.length === 1 ? 'cosmetic' : 'cosmetics'}` : null].filter(Boolean).join(', ') });
+  if (item.v) heroFacts.push({ label: 'Base value', value: item.v.toLocaleString('en'), hint: 'before the trader\u2019s cut' });
+
   setKids(
     root,
+    bar(),
     h(
       'div',
       { class: 'page-inner' },
-      h('header', { class: 'page-bar' }, back, searchBox()),
       h(
         'div',
         { class: 'page-head' },
-        itemIcon(item, 'huge'),
+        // The name plate: the paper cartouche that names a point on the map, here with the item's figures beside it.
         h(
           'div',
-          null,
-          h('h1', { class: `rarity-text r${item.r}` }, item.n),
-          h('p', { class: 'page-kind' }, kindLine(item), item.v ? ` · Base value ${item.v.toLocaleString('en')}` : ''),
-          item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+          { class: 'page-plate' },
+          h(
+            'div',
+            { class: 'plate-main' },
+            itemIcon(item, 'huge'),
+            h(
+              'div',
+              { class: 'page-titles' },
+              h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
+              h('h1', { class: item.n.length > 22 ? 'long' : item.n.length > 12 ? 'mid' : '' }, item.n),
+              item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+            ),
+            drops.length
+              ? h(
+                  'div',
+                  { class: 'page-actions' },
+                  h('button', { type: 'button', class: 'btn ink', onclick: () => ctx.onShowOnMap(item) }, icon('pin', 16), 'Show on the map'),
+                  h('button', { type: 'button', class: 'btn on-paper', onclick: () => ctx.onPlan(item) }, icon('route', 16), 'Add to a route'),
+                )
+              : null,
+          ),
+          heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
         ),
       ),
       find,
