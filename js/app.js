@@ -75,6 +75,7 @@ const state = {
   maps: [],
   groups: [],
   categories: new Map(),
+  aliases: new Map(),
   markers: new Map(),
   categoryLoot: {},
   mapId: null,
@@ -163,7 +164,16 @@ function gameItems(cat) {
 const gameDate = () =>
   game.generated ? new Date(`${game.generated}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/ /g, '\u00a0') : '';
 
+// A spawn chance is one number, or [low, high] when a type has variants that differ.
 const spawnOf = (m) => m.spawnChance ?? categoryOf(m).spawn ?? null;
+const formatSpawn = (v) => (Array.isArray(v) ? `${formatChance(v[0]).slice(0, -1)}\u2013${formatChance(v[1])}` : formatChance(v));
+
+// Types that were merged keep their old ids as aliases, so points saved under them still work.
+function adopt(m) {
+  const id = state.aliases.get(m.categoryId);
+  if (id) m.categoryId = id;
+  return m;
+}
 
 /* --------------------------------------------------------------- search */
 
@@ -288,7 +298,7 @@ function pinIcon(m) {
 function pinLabel(m) {
   const parts = [markerName(m)];
   const spawn = spawnOf(m);
-  if (spawn !== null) parts.push(formatChance(spawn));
+  if (spawn !== null) parts.push(formatSpawn(spawn));
   if (m.keyItem) parts.push(`🔑 ${m.keyItem}`);
   return parts.join(' · ');
 }
@@ -971,8 +981,12 @@ function renderView(m) {
         ? h(
             'div',
             { class: 'stat' },
-            h('span', { class: 'stat-value' }, formatChance(spawn)),
-            h('span', { class: 'stat-label' }, ownSpawn ? 'chance that this spawns here' : `chance that a ${cat.name} spawns at one of its spots, from the game files`),
+            h('span', { class: 'stat-value' }, formatSpawn(spawn)),
+            h(
+              'span',
+              { class: 'stat-label' },
+              ownSpawn ? 'chance that this spawns here' : `chance that a ${cat.name} spawns at one of its spots, from the game files. ${cat.spawnNote || ''}`.trim(),
+            ),
           )
         : null,
       spawn === null && fromGame.length && !cat.enemy
@@ -1351,7 +1365,7 @@ function renderEdit() {
     const cat = categoryOf(m);
     keyInput.placeholder = cat.key ? `Leave empty if it opens freely. Locked ones take the ${cat.key}` : 'Leave empty if it opens freely';
     const known = cat.spawn !== null && cat.spawn !== undefined;
-    spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatChance(cat.spawn)}` : 'Leave empty if unknown';
+    spawnInput.placeholder = known ? `Leave empty to use the game value, ${formatSpawn(cat.spawn)}` : 'Leave empty if unknown';
     if (gameLoot(cat).length) {
       sharedSlot.replaceChildren(h('p', { class: 'muted game-note' }, `Loot and chances for every ${cat.name} come from the game files.`));
       return;
@@ -1662,7 +1676,7 @@ async function importData(file) {
         mapId: String(raw.mapId),
         x: clamp(raw.x, 0, 1),
         y: clamp(raw.y, 0, 1),
-        categoryId: String(raw.categoryId),
+        categoryId: state.aliases.get(String(raw.categoryId)) || String(raw.categoryId),
         title: String(raw.title || '').slice(0, 120),
         spawnChance: typeof raw.spawnChance === 'number' ? clamp(raw.spawnChance, 0, 100) : null,
         keyItem: typeof raw.keyItem === 'string' && raw.keyItem.trim() ? raw.keyItem.trim().slice(0, 80) : null,
@@ -1751,7 +1765,7 @@ function onStoreEvent(event) {
     state.categoryLoot[event.categoryId] = event.loot;
   } else if (event.type === 'marker-upsert') {
     const editing = state.edit && state.edit.marker.id === event.marker.id;
-    state.markers.set(event.marker.id, event.marker);
+    state.markers.set(event.marker.id, adopt(event.marker));
     if (!editing) refreshPin(event.marker.id);
   } else if (event.type === 'marker-delete') {
     state.markers.delete(event.id);
@@ -1842,7 +1856,12 @@ async function boot() {
   ];
   state.maps = maps;
   state.groups = groups;
-  for (const group of groups) for (const cat of group.items) state.categories.set(cat.id, cat);
+  for (const group of groups) {
+    for (const cat of group.items) {
+      state.categories.set(cat.id, cat);
+      for (const old of cat.aliases || []) state.aliases.set(old, cat.id);
+    }
+  }
 
   if (config.supabaseUrl && config.supabaseKey) await loadScript('vendor/supabase/supabase.js');
   store = createStore(config);
@@ -1859,7 +1878,7 @@ async function boot() {
 
   try {
     const [markers, categoryLoot] = await Promise.all([store.listMarkers(), store.getCategoryLoot()]);
-    for (const m of markers) state.markers.set(m.id, m);
+    for (const m of markers) state.markers.set(m.id, adopt(m));
     state.categoryLoot = categoryLoot;
   } catch (err) {
     console.error(err);
