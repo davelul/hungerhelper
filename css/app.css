@@ -539,9 +539,12 @@ a.result {
 .result-chance {
   display: flex;
   align-items: center;
-  gap: 10px;
   flex: none;
   align-self: center;
+}
+
+.result-chance .chance {
+  min-width: 46px;
 }
 
 .type-result {
@@ -1365,6 +1368,49 @@ a.result {
   gap: 24px;
 }
 
+.enemy-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.enemy-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 11px;
+  background: none;
+  border: 0;
+  font-weight: 500;
+  color: var(--muted);
+  transition: color 0.15s;
+}
+
+.enemy-tab:hover {
+  color: var(--text);
+}
+
+.enemy-tab .filter-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.enemy-tab.active {
+  color: var(--text);
+}
+
+.enemy-tab.active::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 1.5px;
+  background: var(--accent);
+}
+
 .menu-list button:hover,
 .menu-list button:focus-visible {
   background: var(--hover);
@@ -1452,18 +1498,17 @@ a.result {
 
 #drawer {
   position: absolute;
-  top: 14px;
-  right: 14px;
-  bottom: 14px;
+  top: 0;
+  right: 0;
+  bottom: 0;
   z-index: 1000;
   display: flex;
   flex-direction: column;
   width: var(--drawer);
-  max-width: calc(100% - 28px);
+  max-width: 100%;
   background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow);
+  border-left: 1px solid var(--line);
+  box-shadow: -26px 0 60px -24px rgba(0, 0, 0, 0.6);
   overflow: hidden;
   animation: drawer-in 0.22s var(--ease);
 }
@@ -1482,7 +1527,7 @@ a.result {
   align-items: center;
   gap: 16px;
   min-height: 96px;
-  margin: 20px 22px 0;
+  margin: 22px 22px 0;
   padding: 18px 12px 18px 20px;
   background: var(--paper);
   border-radius: 3px;
@@ -1492,7 +1537,7 @@ a.result {
 .drawer-head .icon-btn {
   align-self: flex-start;
   margin-top: -8px;
-  color: var(--paper-muted);
+  color: var(--paper-ink);
 }
 
 .drawer-head .icon-btn + .icon-btn {
@@ -1547,14 +1592,14 @@ a.result {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 22px 28px;
+  padding: 16px 22px 44px;
   display: flex;
   flex-direction: column;
   gap: 24px;
   scrollbar-width: thin;
   scrollbar-color: rgba(236, 229, 214, 0.14) transparent;
   margin-top: 8px;
-  mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 16px), transparent);
 }
 
 .drawer-actions {
@@ -1711,13 +1756,27 @@ a.result {
   border-bottom: 0;
 }
 
-/* The bar beside a chance in a ranked list: its length is the chance against the best of the list. No track. */
-.meter {
+/* A chance is a figure with a hairline gauge under it, on a square-root scale: full width is 100%. */
+.gauge {
   display: block;
-  flex: none;
-  width: 110px;
+  width: 100%;
   height: 3px;
-  background: linear-gradient(var(--accent), var(--accent)) left center / var(--p, 0%) 100% no-repeat;
+  background:
+    linear-gradient(var(--accent), var(--accent)) left center / var(--p, 0%) 100% no-repeat,
+    linear-gradient(rgba(236, 229, 214, 0.2), rgba(236, 229, 214, 0.2)) left center / 100% 1px no-repeat;
+}
+
+.chance {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 54px;
+}
+
+.chance .loot-chance {
+  min-width: 0;
 }
 
 .list-head {
@@ -1746,7 +1805,7 @@ a.result {
   display: grid;
   grid-template-columns: 58px minmax(0, 1fr);
   gap: 0 16px;
-  padding: 12px 0;
+  padding: 8px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1758,9 +1817,13 @@ a.result {
 .tier-head {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 5px;
-  padding-top: 5px;
+  align-items: stretch;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.tier-n {
+  text-align: right;
 }
 
 .tier-head .loot-chance {
@@ -1892,7 +1955,7 @@ a.result {
 .notes {
   padding-left: 14px;
   border-left: 1px solid var(--accent-line);
-  font: italic 400 19px/1.36 var(--serif);
+  font: italic 400 17.5px/1.36 var(--serif);
   color: var(--text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -2797,22 +2860,12 @@ dialog label {
 
 .sub.wide .drops li {
   break-inside: avoid;
-  min-height: 38px;
-  border-bottom: 0;
+  min-height: 42px;
 }
 
 /* a ledger line: name, dotted leader, figure */
 .sub.wide .drop-name {
-  flex: none;
-  max-width: 70%;
-}
-
-.leader {
   flex: 1;
-  min-width: 20px;
-  height: 1px;
-  margin: 9px 2px 0;
-  border-bottom: 1px dotted rgba(236, 229, 214, 0.34);
 }
 
 .people {
@@ -2847,7 +2900,7 @@ dialog label {
 }
 
 .sub.wide .drops li:last-child {
-  border-bottom: 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .sub.wide .cards {
@@ -2868,6 +2921,10 @@ dialog label {
 
 .sub.wide .card-line {
   margin: 4px 0 0;
+}
+
+.sub.wide .card-line:last-child .card-label {
+  width: auto;
 }
 
 .page-block > h2 {
@@ -2906,12 +2963,8 @@ dialog label {
 }
 
 .plain li {
-  padding: 9px 2px;
-  border-bottom: 1px solid var(--line);
-}
-
-.plain li:last-child {
-  border-bottom: 0;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
 }
 
 .cards {
@@ -2963,13 +3016,14 @@ dialog label {
 
 .refs.needs {
   display: grid;
+  flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px 20px;
 }
 
 .qty {
   flex: none;
-  min-width: 27px;
+  width: 32px;
   text-align: right;
   color: var(--text-2);
   font-variant-numeric: lining-nums tabular-nums;
@@ -2998,7 +3052,7 @@ dialog label {
 }
 
 .page-foot {
-  margin-top: 40px;
+  margin-top: 8px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
   font-size: 13px;
@@ -3591,8 +3645,29 @@ body.route-open #filters {
   }
 
   /* the legend lives in its own sheet, so the menu stays short */
-  body:not(.legend-only) #filters {
+  body:not(.legend-only) #filters,
+  #map-tabs {
     display: none;
+  }
+
+  #topbar-title {
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  #topbar-title small .ico {
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+  }
+
+  .drawer-head .icon-btn .ico {
+    width: 21px;
+    height: 21px;
+  }
+
+  .notes {
+    font-size: 16px;
   }
 
   body.legend-only #sidebar::before {
@@ -3889,10 +3964,6 @@ body.route-open #filters {
 
   .facts .fact small {
     display: none;
-  }
-
-  .notes {
-    font-size: 17px;
   }
 
   .drawer-body {

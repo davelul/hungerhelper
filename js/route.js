@@ -41,14 +41,17 @@ function tagSides(nodes) {
       const len = Math.hypot(dx, dy) || 1;
       return [dx / len, dy / len];
     });
+    // Top right is the rule. A tag moves only when a leg leaves the pin within about 50 degrees of that corner.
+    const near = (cx, cy) => Math.max(-1, ...legs.map(([dx, dy]) => (dx * cx + dy * cy) / Math.SQRT2));
     let best = 'ne';
-    let bestScore = Infinity;
-    for (const [side, [cx, cy]] of Object.entries(corners)) {
-      // the closest a leg comes to this corner; the key badge lives bottom right, so that corner is a last resort
-      const score = Math.max(-1, ...legs.map(([dx, dy]) => (dx * cx + dy * cy) / Math.SQRT2)) + (side === 'se' ? 0.25 : 0);
-      if (score < bestScore - 0.001) {
-        bestScore = score;
-        best = side;
+    if (near(1, -1) > 0.64) {
+      let bestScore = Infinity;
+      for (const [side, [cx, cy]] of Object.entries(corners)) {
+        const score = near(cx, cy);
+        if (score < bestScore - 0.001) {
+          bestScore = score;
+          best = side;
+        }
       }
     }
     if (p.id !== 'start') sides.set(p.id, best);

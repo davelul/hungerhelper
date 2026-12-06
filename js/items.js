@@ -1,5 +1,5 @@
 // Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
-import { h, setKids, icon } from './dom.js';
+import { h, setKids, icon, chance } from './dom.js';
 
 export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
 const byId = new Map();
@@ -151,7 +151,7 @@ function recipeCard(r, self) {
       h('span', { class: 'card-label' }, 'Needs'),
       h('span', { class: 'refs needs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', { class: 'qty' }, times(c)), h('span', null, catalogue.items[i].n)) : ref(i, c))) : 'Nothing listed in the game files'),
     ),
-    r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Recipe'), h('span', { class: 'refs' }, ref(r.by))) : null,
+    r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Learned from'), h('span', { class: 'refs' }, h('span', { class: 'item-ref' }, itemIcon(catalogue.items[r.by]), itemLink(catalogue.items[r.by], catalogue.items[r.by].n.split(' \u2013 ')[0])))) : null,
   );
 }
 
@@ -233,8 +233,8 @@ export function renderItemPage(root, id, ctx) {
   const opens = ctx.opens(item);
   const keyPoints = ctx.keyPoints(item);
 
-  const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'leader', 'aria-hidden': 'true' }), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+  const dropRows = drops.map(({ cat, chance: value, always }) =>
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), chance(ctx.formatChance(value), value)),
   );
   const find = section(
     'Where to find it',
@@ -244,7 +244,7 @@ export function renderItemPage(root, id, ctx) {
           'div',
           { class: 'sub wide' },
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
-          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it. The line under a figure shows its size on a square-root scale: the full line is 100%.'),
           shortList(dropRows, 12, 'drops'),
         )
       : null,
@@ -270,7 +270,7 @@ export function renderItemPage(root, id, ctx) {
     u.teaches.length ? h('div', { class: 'sub wide' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
     u.unlocks.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocks'), h('div', { class: 'refs' }, u.unlocks.map((i) => ref(i)))) : null,
     u.questNeed.length
-      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t, h('small', null, ` ${questName(q)}`)))))
+      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t.replace(/(\d)x\b/g, '$1\u00d7'), h('small', null, ` ${questName(q)}`)))))
       : null,
     opens.length || keyPoints
       ? h(

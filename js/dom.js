@@ -72,3 +72,11 @@ export function icon(name, size = 18) {
   }
   return svg;
 }
+
+// A chance as a figure with a hairline gauge under it. The gauge uses a square-root scale, so the many
+// small chances stay apart: the full line is 100%, half of it 25%, a tenth 1%. The table says so once.
+export function chance(text, value) {
+  const bar = h('span', { class: 'gauge', 'aria-hidden': 'true' });
+  if (value !== null && value !== undefined) bar.style.setProperty('--p', `${Math.max(2, Math.min(100, Math.sqrt(Math.max(value, 0) / 100) * 100)).toFixed(1)}%`);
+  return h('span', { class: 'chance', title: 'The line under the figure is a square-root scale: full width is 100%, half is 25%, a tenth is 1%' }, h('span', { class: 'loot-chance' }, text), value !== null && value !== undefined ? bar : null);
+}

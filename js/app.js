@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
-import { $, h, setKids, icon } from './dom.js';
+import { $, h, setKids, icon, chance } from './dom.js';
 import { route, initRoute, refreshRoute, routeStep, routeTagSide, routeShowsAllPins, routeMapClick, planFor } from './route.js';
 import { loadItems, itemOf, itemIcon, itemLink, itemsOfType, initItemTips, renderItemPage, searchItems } from './items.js';
 
@@ -379,8 +379,8 @@ function pinIcon(m) {
     'div',
     { class: `pin ${cat.shape || 'round'}${cat.ring ? ` ring-${cat.ring}` : ''}${cat.size ? ` ${cat.size}` : ''}${m.media && m.media.length ? ' has-media' : ''}${img ? ' has-img' : ''}${step === 0 ? ' off-route' : ''}`, style: { '--c': cat.color } },
     h('span', { class: 'pin-body' }, h('span', { class: 'pin-icon' }, img ? picture(img) : cat.icon)),
-    m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
-    enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
+    !step && m.keyItem && img !== (key && key.i) ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, icon('key', 11)) : null,
+    !step && enemies.length > 1 ? h('span', { class: 'pin-count', 'aria-hidden': 'true' }, String(enemies.length)) : null,
     step ? h('span', { class: `pin-step at-${routeTagSide(m.id)}` }, String(step), step === '1' && !route.start ? h('small', null, 'Start') : null) : null,
   );
   return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
@@ -597,7 +597,7 @@ function renderResults() {
         h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
-      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, chance(formatChance(top.chance), top.chance)) : null,
     );
   });
 
@@ -620,7 +620,7 @@ function renderResults() {
         h('span', { class: 'result-title' }, cat.name),
         h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
-      h('span', { class: 'result-chance' }, h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
+      h('span', { class: 'result-chance' }, chance(formatChance(hit.chance), hit.chance)),
     ),
   );
 
@@ -1054,7 +1054,7 @@ function spawnSections(enemies, tokens) {
   }
   // Open on the enemy that drops what was searched for.
   let active = (tokens.length && enemies.find((e) => gameItems(e).some((r) => tokens.every((t) => r.item.toLowerCase().includes(t))))) || enemies[0];
-  const tabs = h('div', { class: 'enemy-list', role: 'tablist' });
+  const tabs = h('div', { class: 'enemy-tabs', role: 'tablist' });
   const body = h('div', { class: 'enemy-drops' });
   const render = () => {
     setKids(
@@ -1065,7 +1065,7 @@ function spawnSections(enemies, tokens) {
           {
             type: 'button',
             role: 'tab',
-            class: `key-chip${e === active ? ' active' : ''}`,
+            class: `enemy-tab${e === active ? ' active' : ''}`,
             'aria-selected': String(e === active),
             onclick: () => {
               active = e;
@@ -1100,7 +1100,7 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
+          chance(l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?', l.chance),
         );
       }),
     ),
@@ -1130,11 +1130,11 @@ function gameLootSection(cat, tokens) {
     const list = h('ul', { class: 'tiers' });
     const more = h('button', { type: 'button', class: 'link-btn' });
     // Items that share a chance sit together on one line, so forty equal rows become one.
-    const tier = (label, chance, rows, take = rows.length) =>
+    const tier = (label, chance_, rows, take = rows.length) =>
       h(
         'li',
         { class: 'tier' },
-        h('div', { class: 'tier-head' }, h('span', { class: 'loot-chance' }, label), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
+        h('div', { class: 'tier-head' }, chance(label, chance_), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
         h(
           'div',
           { class: 'tier-items' },
@@ -1187,10 +1187,9 @@ function gameLootSection(cat, tokens) {
       h(
         'h3',
         { class: 'loot-title' },
-        h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `Drops from every ${cat.name}` : `Loot in every ${cat.name}`),
-        h('span', { class: 'loot-total' }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'}`),
+        h('span', null, tables.length > 1 ? `Loot table ${t.table}` : cat.enemy ? `What a ${cat.name} can drop` : `What a ${cat.name} can hold`),
       ),
-      h('p', { class: 'muted table-note', title: `Read from the game files, ${gameDate()}` }, `Chance of at least one ${cat.enemy ? 'per kill' : 'each time it is opened'}, from the game files.`),
+      h('p', { class: 'muted table-note', title: `Read from the game files, ${gameDate()}` }, `${t.rows.length + t.always.length} ${t.rows.length + t.always.length === 1 ? 'item' : 'items'}. Chance of at least one ${cat.enemy ? 'per kill' : 'per opening'}, from the game files.`),
       t.rows.length > short
         ? h('input', {
             type: 'search',
@@ -1256,7 +1255,7 @@ function renderView(m) {
       cat.locked && !m.keyItem ? h('p', { class: 'muted game-note' }, store.canEdit() ? 'No key chosen yet. Edit the point to pick the key it needs.' : 'Nobody has noted which key this needs yet.') : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
-      lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
+      lootTable(`Reported for every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
       cat.spawnPoint ? spawnSections(enemies, tokens) : gameLootSection(cat, tokens),
       !media.length && !(m.loot || []).length && !m.notes && !m.keyItem && spawn === null && !fromGame.length && !cat.spawnPoint
         ? h('p', { class: 'muted' }, 'No details yet.')
