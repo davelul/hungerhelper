@@ -44,6 +44,8 @@ const ICONS = {
   skull: ['M5 11a7 7 0 0114 0c0 2.200-1 3.600-2.5 4.5V18h-9v-2.5C6 14.600 5 13.200 5 11z', 'M10 18v2.5M14 18v2.5', 'c:9.3,11.5,1.2', 'c:14.7,11.5,1.2'],
   check: ['M5 12.5l4.5 4.5L19 7.5'],
   down: ['M6 9l6 6 6-6'],
+  eye: ['M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z', 'c:12,12,2.8'],
+  'eye-off': ['M4 4l16 16', 'M9.5 5.9A8.6 8.6 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 01-2.6 3.4M6.2 7.6A15.6 15.6 0 002.5 12S6 18.5 12 18.5a8.7 8.7 0 003.6-.8', 'M10 10a2.8 2.8 0 004 4'],
 };
 
 export function icon(name, size = 18) {
@@ -67,12 +69,11 @@ export function icon(name, size = 18) {
   return svg;
 }
 
-// A small bar for a chance in percent. The same square-root scale everywhere, so bars can be compared:
-// 100% fills it, 25% fills half, 1% a tenth.
-export function meter(chance) {
+// A small bar for a chance, drawn against the best chance of the same list.
+export function meter(chance, best) {
   const el = document.createElement('span');
   el.className = 'meter';
-  el.style.setProperty('--p', `${Math.max(2, Math.sqrt(Math.max(0, Math.min(100, chance)) / 100) * 100).toFixed(1)}%`);
-  el.title = 'Bar scale: full is 100%, half is 25%, a tenth is 1%';
+  el.style.setProperty('--p', `${Math.max(2, Math.min(100, (chance / Math.max(best, 0.0001)) * 100)).toFixed(1)}%`);
+  el.title = 'Bar: compared with the best in this list';
   return el;
 }

@@ -197,8 +197,16 @@ function draw() {
   if (!active()) return;
   const line = [...(route.start ? [at(route.start)] : []), ...route.plan.stops.map((s) => at(s.m)), ...(route.plan.end ? [at(route.plan.end.m)] : [])];
   if (line.length > 1) {
-    L.polyline(line, { color: '#0e0d0b', weight: 6, opacity: 0.6, interactive: false }).addTo(layer);
-    L.polyline(line, { color: '#e9c67a', weight: 2.5, opacity: 1, dashArray: '1 8', lineCap: 'round', interactive: false }).addTo(layer);
+    // An inked itinerary: a dark line with a thin pale edge, and an arrow on each leg.
+    L.polyline(line, { color: '#f1eadb', weight: 5, opacity: 0.85, interactive: false, lineJoin: 'round' }).addTo(layer);
+    L.polyline(line, { color: '#1b1814', weight: 2.5, opacity: 1, interactive: false, lineJoin: 'round' }).addTo(layer);
+    for (let i = 0; i + 1 < line.length; i += 1) {
+      const a = line[i];
+      const b = line[i + 1];
+      const deg = (Math.atan2(-(b.lat - a.lat), b.lng - a.lng) * 180) / Math.PI;
+      const mid = L.latLng((a.lat + b.lat) / 2, (a.lng + b.lng) / 2);
+      L.marker(mid, { icon: L.divIcon({ className: 'route-arrow-wrap', html: h('div', { class: 'route-arrow', style: { transform: `rotate(${deg.toFixed(1)}deg)` } }), iconSize: [16, 16], iconAnchor: [8, 8] }), interactive: false, keyboard: false }).addTo(layer);
+    }
   }
 }
 

@@ -77,20 +77,20 @@ let draftPin = null;
 const pins = new Map();
 
 const drawer = $('#drawer');
-// Four colour families: ochre is anything you loot, oxblood is an enemy, the rest is set per type in categories.json.
-const OCHRE = '#d9ae5c';
+// Ring colours, all in the same muted register so none shouts on the paper.
+// Each group of the legend has its own, so a filter can be found again on the map.
 const GROUP_COLORS = {
-  Chests: OCHRE,
-  Furniture: OCHRE,
-  Military: OCHRE,
-  Medical: OCHRE,
-  Profession: OCHRE,
-  'Farm and wild': OCHRE,
-  'Corpses and graves': OCHRE,
-  'Dungeon and special': OCHRE,
-  'Unidentified containers': OCHRE,
-  Gathering: OCHRE,
-  Enemies: '#cf4f3b',
+  Chests: '#dcb262',
+  'Dungeon and special': '#dcb262',
+  Furniture: '#a9b7c6',
+  Military: '#aab26f',
+  Medical: '#d0946b',
+  Profession: '#d0946b',
+  'Farm and wild': '#8dbb86',
+  Gathering: '#8dbb86',
+  'Corpses and graves': '#bdb5a6',
+  'Unidentified containers': '#bdb5a6',
+  Enemies: '#d2523d',
 };
 const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '?', color: '#a59b8c', shape: 'round' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
@@ -269,10 +269,6 @@ function initMap() {
   });
 
   map.on('zoom', updatePinScale);
-  // A zoom or drag by hand leaves the fitted view; the fit button and a new map return to it.
-  map.on('dragstart', () => (fitted = false));
-  $('#map').addEventListener('wheel', () => (fitted = false), { passive: true });
-  $('#map').addEventListener('touchstart', () => (fitted = false), { passive: true });
   map.on('resize', updateZoomLimits);
   map.on('click', (e) => {
     closeContextMenu();
@@ -285,10 +281,9 @@ function initMap() {
 
   $('#zoom-controls').addEventListener('click', (e) => {
     const action = e.target.closest('button')?.dataset.zoom;
-    if (action !== 'fit') fitted = false;
     if (action === 'in') map.zoomIn();
     else if (action === 'out') map.zoomOut();
-    else if (action === 'fit') fitMap(true);
+    else if (action === 'fit') fitMap(true, true);
   });
 }
 
@@ -296,30 +291,23 @@ function updateZoomLimits() {
   if (!mapBounds) return;
   map.setMinZoom(-20);
   const fit = map.getBoundsZoom(mapBounds, false);
-  map.setMinZoom(fit - 0.5);
+  map.setMinZoom(fit - 0.15);
   map.setMaxZoom(Math.max(fit + 2.5, 2));
 }
 
-// The whole sheet on a wide screen. A phone opens filling its height instead, so the map is not a stamp.
-function fitMap(animate) {
-  fitted = true;
-  if (window.innerWidth <= 760) map.setView(mapBounds.getCenter(), map.getBoundsZoom(mapBounds, true), { animate });
-  else map.fitBounds(mapBounds, { animate, duration: 0.3, padding: [24, 24] });
-}
-
-// The details panel takes its own column, so the map gets narrower instead of being covered.
-let fitted = true;
-function onDrawerToggle() {
-  if (window.innerWidth <= 760) return;
-  const wasFit = fitted;
-  map.invalidateSize({ pan: false });
-  updateZoomLimits();
-  if (wasFit) fitMap(true);
-  else if (state.selectedId && state.markers.get(state.selectedId)) {
-    const m = state.markers.get(state.selectedId);
-    revealOnMap(toLatLng(m.x, m.y));
+// The map fills the stage edge to edge. On a wide screen it starts at the top edge, so the title of the sheet shows.
+// The fit button shows the whole sheet instead.
+function fitMap(animate, whole = false) {
+  if (whole) {
+    map.fitBounds(mapBounds, { animate, duration: 0.3, padding: [24, 24] });
+    return;
   }
-  updatePinScale();
+  const zoom = map.getBoundsZoom(mapBounds, true);
+  const size = map.getSize();
+  const scale = map.getZoomScale(zoom, 0);
+  const tall = mapSize.h * scale > size.y + 1;
+  const center = tall && window.innerWidth > 760 ? L.latLng(-(size.y / 2) / scale, mapSize.w / 2) : mapBounds.getCenter();
+  map.setView(center, zoom, { animate });
 }
 
 function updatePinScale() {
@@ -341,7 +329,7 @@ function showMap(id) {
 
   overlay = L.imageOverlay(def.image, mapBounds, { className: 'map-image', alt: `${def.name} map` }).addTo(map);
   updateZoomLimits();
-  map.setMaxBounds(mapBounds.pad(0.4));
+  map.setMaxBounds(mapBounds.pad(0.06));
   fitMap(false);
   $('#topbar-map').textContent = def.name;
   updatePinScale();
@@ -444,9 +432,12 @@ function markSelected() {
 }
 
 function revealOnMap(latlng) {
+  // Keep the point clear of the details panel: it lies over the right side, or over the bottom on a phone.
+  const phone = window.innerWidth <= 760;
+  const shown = !drawer.hidden;
   map.panInside(latlng, {
-    paddingTopLeft: [56, 56],
-    paddingBottomRight: [56, 56],
+    paddingTopLeft: [56, phone ? 80 : 56],
+    paddingBottomRight: [shown && !phone ? drawer.offsetWidth + 70 : 56, shown && phone ? drawer.offsetHeight + 40 : 56],
     duration: 0.35,
   });
 }
@@ -533,8 +524,8 @@ function renderFilters() {
           }),
           typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
-          h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
-          h('span', { class: 'filter-act', 'aria-hidden': 'true' }, state.hidden.has(cat.id) ? 'Show' : 'Hide'),
+          (counts.get(cat.id) || 0) > 1 ? h('span', { class: 'filter-count' }, String(counts.get(cat.id))) : null,
+          h('span', { class: 'filter-act', title: state.hidden.has(cat.id) ? 'Hidden. Click to show' : 'Click to hide' }, icon(state.hidden.has(cat.id) ? 'eye-off' : 'eye', 15)),
         ),
       ),
     );
@@ -575,6 +566,7 @@ function renderResults() {
     const el = pins.get(id) && pins.get(id).getElement();
     if (el) el.classList.toggle('hover', on);
   };
+  const bestHere = Math.max(0, ...here.map((x) => (x.hits[0] && x.hits[0].chance) || 0));
   const rows = here.map(({ m, hits }) => {
     const cat = categoryOf(m);
     const top = hits[0];
@@ -596,7 +588,7 @@ function renderResults() {
         h('span', { class: 'result-sub' }, [m.title ? cat.name : null, enemyNames(m) || null, areaOf(m), top && hits.length > 1 ? `${top.item} and ${hits.length - 1} more` : null].filter(Boolean).join(' \u00b7 ')),
         keyHit ? h('span', { class: 'chips' }, h('span', { class: 'chip key' }, icon('key', 12), m.keyItem)) : null,
       ),
-      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
+      top && top.chance !== null && top.chance !== undefined ? h('span', { class: 'result-chance' }, meter(top.chance, bestHere), h('span', { class: 'loot-chance' }, formatChance(top.chance))) : null,
     );
   });
 
@@ -619,7 +611,7 @@ function renderResults() {
         h('span', { class: 'result-title' }, cat.name),
         h('span', { class: 'result-sub' }, itemLink(itemOf(hit.id), hit.item)),
       ),
-      h('span', { class: 'result-chance' }, meter(hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
+      h('span', { class: 'result-chance' }, meter(hit.chance, types[0].hit.chance), h('span', { class: 'loot-chance' }, formatChance(hit.chance))),
     ),
   );
 
@@ -987,7 +979,7 @@ function lootTable(title, list, tokens) {
           { class: `${hit ? 'hit ' : ''}typed-loot` },
           itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
           h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
-          l.chance !== null && l.chance !== undefined ? meter(l.chance) : null,
+          l.chance !== null && l.chance !== undefined ? meter(l.chance, sorted[0].chance ?? 100) : null,
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
@@ -1022,12 +1014,12 @@ function gameLootSection(cat, tokens) {
       h(
         'li',
         { class: 'tier' },
-        h('div', { class: 'tier-head' }, h('span', { class: 'loot-chance' }, label), chance === null ? null : meter(chance), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
+        h('div', { class: 'tier-head' }, h('span', { class: 'loot-chance' }, label), rows.length > 1 ? h('span', { class: 'tier-n' }, `${rows.length} items`) : null),
         h(
           'div',
           { class: 'tier-items' },
           rows.slice(0, take).map((r) => h('span', { class: `item-ref${isHit(r) ? ' hit' : ''}` }, lootIcon(r), itemLink(itemOf(r.id), r.item))),
-          take < rows.length ? h('button', { type: 'button', class: 'link-btn', onclick: () => more.click() }, `and ${rows.length - take} more`) : null,
+          take < rows.length ? h('span', { class: 'tier-rest' }, `and ${rows.length - take} more`) : null,
         ),
       );
     const render = () => {
@@ -1048,7 +1040,8 @@ function gameLootSection(cat, tokens) {
         for (const x of tiers) {
           const hit = x.rows.some(isHit);
           if (n >= short && !hit) continue;
-          const take = hit ? x.rows.length : Math.min(x.rows.length, Math.max(4, short - n));
+          const even = (v) => v - (v % 2);
+          const take = hit ? x.rows.length : Math.min(x.rows.length, Math.max(4, even(short - n)));
           const rowsFirst = hit ? [...x.rows.filter(isHit), ...x.rows.filter((r) => !isHit(r))] : x.rows;
           shown.push({ ...x, rows: rowsFirst, take: hit ? Math.min(rowsFirst.length, Math.max(x.rows.filter(isHit).length, 6)) : take });
           n += take;
@@ -2148,7 +2141,6 @@ function initGlobalEvents() {
     document.body.classList.add('sidebar-open');
     setTimeout(() => $('#search').focus(), 250);
   });
-  new MutationObserver(onDrawerToggle).observe(drawer, { attributes: true, attributeFilter: ['hidden'] });
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('beforeunload', (e) => {
     if (state.edit && state.edit.dirty) e.preventDefault();

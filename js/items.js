@@ -218,7 +218,7 @@ export function renderItemPage(root, id, ctx) {
   const item = itemOf(id);
   const back = h('button', { type: 'button', class: 'btn ghost back', onclick: ctx.onBack }, icon('back', 16), 'Back to the map');
   if (!item) {
-    setKids(root, h('div', { class: 'page-inner' }, h('header', { class: 'page-bar' }, back, searchBox()), h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
+    setKids(root, h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox())), h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
     return null;
   }
   const u = uses[item.ix] || blank();
@@ -227,7 +227,7 @@ export function renderItemPage(root, id, ctx) {
   const keyPoints = ctx.keyPoints(item);
 
   const dropRows = drops.map(({ cat, chance, always }) =>
-    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), meter(chance, drops[0].chance), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
   );
   const find = section(
     'Where to find it',
@@ -239,12 +239,6 @@ export function renderItemPage(root, id, ctx) {
           h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
           h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
           shortList(dropRows, 10, 'drops'),
-          h(
-            'div',
-            { class: 'page-actions' },
-            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onShowOnMap(item) }, 'Show the spots on the map'),
-            h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onPlan(item) }, 'Add to the route planner'),
-          ),
         )
       : null,
     u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
@@ -292,10 +286,10 @@ export function renderItemPage(root, id, ctx) {
 
   setKids(
     root,
+    h('header', { class: 'page-bar' }, h('div', { class: 'page-bar-inner' }, back, searchBox())),
     h(
       'div',
       { class: 'page-inner' },
-      h('header', { class: 'page-bar' }, back, searchBox()),
       h(
         'div',
         { class: 'page-head' },
@@ -306,6 +300,14 @@ export function renderItemPage(root, id, ctx) {
           h('p', { class: 'page-kind' }, h('span', { class: `rarity-text r${item.r}` }, rarityName(item)), item.t ? h('span', null, item.t) : null),
           h('h1', null, item.n),
           item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+          drops.length
+            ? h(
+                'div',
+                { class: 'page-actions' },
+                h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.onShowOnMap(item) }, icon('pin', 16), 'Show on the map'),
+                h('button', { type: 'button', class: 'btn', onclick: () => ctx.onPlan(item) }, icon('route', 16), 'Add to a route'),
+              )
+            : null,
         ),
         heroFacts.length ? h('dl', { class: 'hero-facts' }, heroFacts.map((f) => h('div', { class: 'fact' }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null))) : null,
       ),
