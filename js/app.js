@@ -2,34 +2,13 @@
 import { config } from './config.js';
 import { createStore } from './store.js';
 import './smooth-zoom.js';
+import { $, h, setKids } from './dom.js';
+import { loadItems, itemOf, itemIcon, itemLink, initItemTips, renderItemPage, searchItems } from './items.js';
 
 /* -------------------------------------------------------------- helpers */
 
-const $ = (sel) => document.querySelector(sel);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const clone = (v) => JSON.parse(JSON.stringify(v));
-
-// Builds DOM nodes without innerHTML, so text typed by users is never parsed as markup.
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props || {})) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'style') for (const [k, v] of Object.entries(value)) el.style.setProperty(k, v);
-    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
-    else if (key in el && key !== 'list') el[key] = value;
-    else el.setAttribute(key, value === true ? '' : value);
-  }
-  for (const kid of kids.flat(Infinity)) {
-    if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
-  }
-  return el;
-}
-
-// replaceChildren would print null as text, so drop empty entries first.
-function setKids(el, ...kids) {
-  el.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false));
-}
 
 function formatChance(n) {
   if (n >= 10) return `${Number(n.toFixed(1))}%`;
@@ -84,7 +63,9 @@ const state = {
   selectedId: null,
   edit: null,
   showAllTypes: false,
+  itemId: null,
 };
+const pageTitle = document.title;
 
 let store;
 let map;
@@ -98,6 +79,10 @@ const drawer = $('#drawer');
 const fallbackCategory = { id: 'unknown', name: 'Unknown', icon: '❔', color: '#bbbbbb' };
 const categoryOf = (m) => state.categories.get(m.categoryId) || fallbackCategory;
 const markerName = (m) => m.title || categoryOf(m).name;
+const typeImage = (cat) => (cat.img ? h('img', { src: `icons/${cat.img}.webp`, alt: '', decoding: 'async' }) : null);
+// The round badge of a type: the game's picture when there is one, otherwise the emoji.
+const typeIcon = (cat, size = '') =>
+  h('span', { class: `filter-icon${size ? ` ${size}` : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } }, typeImage(cat) || cat.icon);
 const toLatLng = (x, y) => L.latLng(-y * mapSize.h, x * mapSize.w);
 const fromLatLng = (ll) => ({
   x: clamp(ll.lng / mapSize.w, 0, 1),
@@ -123,7 +108,7 @@ function perOpening(p, min, max) {
 function gameLoot(cat) {
   if (!cat || !cat.sources) return [];
   if (!gameLootCache.has(cat.id)) {
-    const row = ([i], chance) => ({ item: game.items[i][0], rarity: game.items[i][1], kind: game.items[i][2], chance });
+    const row = ([i], chance) => ({ item: game.items[i][0], rarity: game.items[i][1], kind: game.items[i][2], id: game.items[i][3], chance });
     gameLootCache.set(
       cat.id,
       cat.sources
@@ -180,21 +165,27 @@ function adopt(m) {
 const tokensOf = (query) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 // Returns null when the marker does not match, otherwise the loot rows that matched.
+// Words the point does not explain itself (name, type, notes, key) must all be in one item name,
+// so "gold bar" finds Gold Bar and not every point with some gold and some bar.
 function matchMarker(m, tokens) {
   const cat = categoryOf(m);
   const own = m.loot || [];
   const shared = state.categoryLoot[m.categoryId] || [];
   const fromGame = gameItems(cat);
-  const text = [m.title, m.notes, m.keyItem, cat.name, ...own.map((l) => l.item), ...shared.map((l) => l.item), fromGame.text]
-    .join('\n')
-    .toLowerCase();
-  if (!tokens.every((t) => text.includes(t))) return null;
-  const isHit = (l) => tokens.some((t) => l.item.toLowerCase().includes(t));
-  return [
+  const meta = [m.title, m.notes, m.keyItem, cat.name].join('\n').toLowerCase();
+  const rest = tokens.filter((t) => !meta.includes(t));
+  if (rest.length) {
+    const loot = `${own.map((l) => l.item).join('\n')}\n${shared.map((l) => l.item).join('\n')}`.toLowerCase();
+    if (!rest.every((t) => loot.includes(t) || fromGame.text.includes(t))) return null;
+  }
+  const hit = (name) => (rest.length ? rest : tokens).every((t) => name.includes(t));
+  const isHit = (l) => hit(l.item.toLowerCase());
+  const hits = [
     ...own.filter(isHit),
     ...shared.filter(isHit).map((l) => ({ ...l, shared: true })),
-    ...fromGame.rows.filter((r) => tokens.some((t) => r.lower.includes(t))).map((r) => ({ item: r.item, chance: r.chance, shared: true })),
+    ...fromGame.rows.filter((r) => hit(r.lower)).map((r) => ({ item: r.item, chance: r.chance, shared: true })),
   ].sort((a, b) => (b.chance ?? -1) - (a.chance ?? -1));
+  return rest.length && !hits.length ? null : hits;
 }
 
 function visibleMarkers() {
@@ -288,11 +279,11 @@ function pinIcon(m) {
   const cat = categoryOf(m);
   const el = h(
     'div',
-    { class: `pin${m.media && m.media.length ? ' has-media' : ''}`, style: { '--c': cat.color } },
-    h('span', { class: 'pin-icon' }, cat.icon),
+    { class: `pin${m.media && m.media.length ? ' has-media' : ''}${cat.img ? ' has-img' : ''}`, style: { '--c': cat.color } },
+    h('span', { class: 'pin-icon' }, typeImage(cat) || cat.icon),
     m.keyItem ? h('span', { class: 'pin-key', 'aria-hidden': 'true' }, '🔑') : null,
   );
-  return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [32, 32], iconAnchor: [16, 16] });
+  return L.divIcon({ className: 'pin-wrap', html: el, iconSize: [36, 36], iconAnchor: [18, 18] });
 }
 
 function pinLabel(m) {
@@ -428,7 +419,7 @@ function renderFilters() {
             checked: !state.hidden.has(cat.id),
             onchange: (e) => setAll([cat.id], e.target.checked),
           }),
-          h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+          typeIcon(cat),
           h('span', { class: 'filter-name' }, cat.name),
           h('span', { class: 'filter-count' }, String(counts.get(cat.id) || 0)),
         ),
@@ -476,7 +467,7 @@ function renderResults() {
         class: `result${m.id === state.selectedId ? ' active' : ''}`,
         onclick: () => select(m.id, { fly: true }),
       },
-      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      typeIcon(cat),
       h(
         'span',
         { class: 'result-text' },
@@ -500,7 +491,9 @@ function renderResults() {
 
   const types = [];
   for (const cat of state.categories.values()) {
-    const hit = gameItems(cat).rows.find((r) => tokens.every((t) => r.lower.includes(t) || cat.name.toLowerCase().includes(t)) && tokens.some((t) => r.lower.includes(t)));
+    const name = cat.name.toLowerCase();
+    const rest = tokens.filter((t) => !name.includes(t));
+    const hit = rest.length ? gameItems(cat).rows.find((r) => rest.every((t) => r.lower.includes(t))) : null;
     if (hit) types.push({ cat, hit });
   }
   types.sort((a, b) => b.hit.chance - a.hit.chance || a.cat.name.localeCompare(b.cat.name));
@@ -508,13 +501,22 @@ function renderResults() {
     h(
       'div',
       { class: 'result type-result' },
-      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      typeIcon(cat),
       h(
         'span',
         { class: 'result-text' },
         h('span', { class: 'result-title' }, cat.name),
-        h('span', { class: 'chips' }, h('span', { class: 'chip' }, `${hit.item} ${formatChance(hit.chance)}`)),
+        h('span', { class: 'chips' }, h('span', { class: 'chip' }, itemLink(itemOf(hit.id), hit.item), ` ${formatChance(hit.chance)}`)),
       ),
+    ),
+  );
+
+  const itemRows = searchItems(tokens, 6).map((item) =>
+    h(
+      'a',
+      { class: 'result', href: `#/item/${encodeURIComponent(item.id)}`, 'data-item': item.id },
+      itemIcon(item),
+      h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, item.n), h('span', { class: 'result-sub' }, [game.rarities[item.r], item.t].filter(Boolean).join(' \u00b7 '))),
     ),
   );
 
@@ -542,6 +544,8 @@ function renderResults() {
     h('h2', null, here.length === 1 ? '1 match on this map' : `${here.length} matches on this map`),
     ...rows,
     others.length ? h('p', { class: 'elsewhere' }, 'Also found: ', others) : null,
+    itemRows.length ? h('h2', { title: 'Open an item to see where it drops and what it is used for' }, 'Items') : null,
+    itemRows,
     types.length ? h('h2', { title: 'Chance of at least one each time you open or loot it, from the game files' }, typesHeading(types.length)) : null,
     typeRows,
     types.length > 8
@@ -684,7 +688,7 @@ function onContextMenu(e) {
       h(
         'button',
         { type: 'button', role: 'menuitem', title: cat.name, onclick: () => pick(cat) },
-        h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+        typeIcon(cat),
         h('span', null, cat.name),
       );
     const section = (title, items) =>
@@ -782,7 +786,7 @@ function onPinContextMenu(id, e) {
     h(
       'div',
       { class: 'menu-head' },
-      h('span', { class: 'filter-icon', style: { '--c': cat.color } }, cat.icon),
+      typeIcon(cat),
       h('div', null, h('p', { class: 'menu-title' }, markerName(m)), m.title ? h('p', { class: 'muted' }, cat.name) : null),
     ),
     h(
@@ -841,7 +845,7 @@ function drawerHeader(cat, title, subtitle, onClose) {
   return h(
     'header',
     { class: 'drawer-head' },
-    h('span', { class: 'filter-icon large', style: { '--c': cat.color } }, cat.icon),
+    typeIcon(cat, 'large'),
     h('div', { class: 'drawer-titles' }, h('h2', null, title), subtitle ? h('p', null, subtitle) : null),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, '×'),
   );
@@ -861,14 +865,18 @@ function lootTable(title, list, tokens) {
         const hit = tokens.length && tokens.some((t) => l.item.toLowerCase().includes(t));
         return h(
           'li',
-          { class: hit ? 'hit' : '' },
-          h('span', null, l.item),
+          { class: `${hit ? 'hit ' : ''}typed-loot` },
+          itemOf(l.item) ? itemIcon(itemOf(l.item)) : null,
+          h('span', { class: 'loot-name' }, itemLink(itemOf(l.item), l.item)),
           h('span', { class: 'loot-chance' }, l.chance !== null && l.chance !== undefined ? formatChance(l.chance) : '?'),
         );
       }),
     ),
   );
 }
+
+// The item's picture from the game, or a rarity dot when the item list has no picture for it.
+const lootIcon = (r) => (itemOf(r.id) ? itemIcon(itemOf(r.id)) : h('span', { class: `rarity r${r.rarity}`, title: game.rarities[r.rarity] || '' }));
 
 const itemCount = (min, max) => (min === max ? `${min} ${min === 1 ? 'item' : 'items'}` : `${min} to ${max} items`);
 
@@ -882,7 +890,8 @@ function gameLootSection(cat, tokens) {
   return [intro, ...tables.map((t) => lootTableSection(t))];
 
   function lootTableSection(t) {
-    const isHit = (r) => tokens.length > 0 && tokens.some((x) => r.item.toLowerCase().includes(x));
+    const asked = tokens.filter((x) => !cat.name.toLowerCase().includes(x));
+    const isHit = (r) => asked.length > 0 && asked.every((x) => r.item.toLowerCase().includes(x));
     const hits = t.rows.filter(isHit);
     const short = 12;
     let showAll = false;
@@ -893,8 +902,8 @@ function gameLootSection(cat, tokens) {
       h(
         'li',
         { class: hit ? 'hit' : '' },
-        h('span', { class: `rarity r${r.rarity}`, title: game.rarities[r.rarity] || '' }),
-        h('span', { class: 'loot-name' }, r.item, r.kind ? h('small', null, r.kind) : null),
+        lootIcon(r),
+        h('span', { class: 'loot-name' }, itemLink(itemOf(r.id), r.item), r.kind ? h('small', null, r.kind) : null),
         h('span', { class: 'loot-chance', title: r.chance > 0 ? `About 1 in ${Math.max(1, Math.round(100 / r.chance)).toLocaleString('en')}` : '' }, formatChance(r.chance)),
       );
     const render = () => {
@@ -934,8 +943,8 @@ function gameLootSection(cat, tokens) {
               h(
                 'li',
                 { class: 'hit' },
-                h('span', { class: `rarity r${r.rarity}` }),
-                h('span', { class: 'loot-name' }, r.item, h('small', null, 'Always')),
+                lootIcon(r),
+                h('span', { class: 'loot-name' }, itemLink(itemOf(r.id), r.item), h('small', null, 'Always')),
                 h('span', { class: 'loot-chance' }, formatChance(r.chance)),
               ),
             ),
@@ -992,8 +1001,8 @@ function renderView(m) {
       spawn === null && fromGame.length && !cat.enemy
         ? h('p', { class: 'muted game-note' }, 'The game files set no spawn roll for this type, so it should always be there.')
         : null,
-      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, 'Costs a ', h('strong', null, m.keyItem), ' to open.')) : null,
-      cat.key && !m.keyItem ? h('p', { class: 'muted game-note' }, `🔑 The locked version opens with the ${cat.key}.`) : null,
+      m.keyItem ? h('p', { class: 'key-note' }, h('span', { 'aria-hidden': 'true' }, '🔑'), h('span', null, 'Costs a ', h('strong', null, itemLink(itemOf(m.keyItem), m.keyItem)), ' to open.')) : null,
+      cat.key && !m.keyItem ? h('p', { class: 'muted game-note' }, '🔑 The locked version opens with the ', itemLink(itemOf(cat.key), cat.key), '.') : null,
       media.length ? gallery(media) : null,
       lootTable('Loot at this spot', m.loot, tokens),
       lootTable(`Loot in every ${cat.name.toLowerCase()}`, state.categoryLoot[m.categoryId], tokens),
@@ -1735,7 +1744,59 @@ function initSignIn() {
 
 /* ----------------------------------------------------------------- hash */
 
+const mapHash = () => `#/${state.mapId}${state.selectedId ? `/${state.selectedId}` : ''}`;
+
+// Types that can give an item, best chance first.
+function dropsOf(item) {
+  const out = [];
+  for (const cat of state.categories.values()) {
+    const tables = gameLoot(cat);
+    let best = null;
+    for (const t of tables) {
+      for (const r of t.always) if (r.id === item.id && (!best || !best.always)) best = { cat, chance: r.chance, always: true };
+      for (const r of t.rows) if (r.id === item.id && (!best || (!best.always && best.chance < r.chance))) best = { cat, chance: r.chance, always: false };
+    }
+    if (best) out.push(best);
+  }
+  return out.sort((a, b) => b.always - a.always || b.chance - a.chance || a.cat.name.localeCompare(b.cat.name));
+}
+
+function showItem(id) {
+  const page = $('#item-page');
+  closeContextMenu();
+  const item = renderItemPage(page, id, {
+    drops: dropsOf,
+    opens: (it) => [...state.categories.values()].filter((cat) => cat.key === it.n),
+    keyPoints: (it) => [...state.markers.values()].filter((m) => m.keyItem && m.keyItem.toLowerCase() === it.n.toLowerCase()).length,
+    typeIcon,
+    formatChance,
+    dateText: gameDate(),
+    onBack: () => {
+      location.hash = mapHash();
+    },
+    onShowOnMap: (it) => {
+      const search = $('#search');
+      search.value = it.n;
+      search.dispatchEvent(new Event('input'));
+      location.hash = mapHash();
+    },
+  });
+  state.itemId = id;
+  page.hidden = false;
+  page.scrollTop = 0;
+  document.title = `${item ? item.n : 'Item'} \u00b7 Hunger Helper`;
+}
+
+function hideItem() {
+  if (!state.itemId) return;
+  state.itemId = null;
+  $('#item-page').hidden = true;
+  document.title = pageTitle;
+  if (map) map.invalidateSize();
+}
+
 function writeHash() {
+  if (state.itemId) return;
   const next = `#/${state.mapId}${state.selectedId ? `/${state.selectedId}` : ''}`;
   if (location.hash !== next) history.replaceState(null, '', next);
 }
@@ -1747,6 +1808,11 @@ function readHash() {
 
 function applyHash() {
   const { mapId, markerId } = readHash();
+  if (mapId === 'item') {
+    showItem(decodeURIComponent(markerId || ''));
+    return;
+  }
+  hideItem();
   if (state.edit) return;
   if (mapId && mapId !== state.mapId && state.maps.some((m) => m.id === mapId)) showMap(mapId);
   if (markerId && state.markers.has(markerId)) select(markerId, { fly: true });
@@ -1797,12 +1863,17 @@ function initGlobalEvents() {
       else if (e.key === 'ArrowRight') $('#lightbox').step(1);
       return;
     }
+    if (state.itemId && e.key !== 'Escape') return;
     if (e.key === '/' && !typing) {
       e.preventDefault();
       search.focus();
       search.select();
     } else if (e.key === 'Escape') {
       if ($('#signin').open) return;
+      if (state.itemId) {
+        location.hash = mapHash();
+        return;
+      }
       if (!$('#context-menu').hidden) closeContextMenu();
       else if (state.edit) cancelEdit();
       else if (document.activeElement === search && search.value) {
@@ -1845,6 +1916,7 @@ async function boot() {
     fetch('data/loot.json')
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
+    loadItems(),
   ]);
   // Types read from the game files come first; a group with the same name is merged.
   const gameGroups = loot ? loot.groups : [];
@@ -1871,6 +1943,7 @@ async function boot() {
   initMap();
   initSignIn();
   initGlobalEvents();
+  initItemTips();
   renderStatus();
 
   const { mapId } = readHash();

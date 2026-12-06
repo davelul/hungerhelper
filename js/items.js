@@ -1,0 +1,304 @@
+// Item catalogue read from the game files (data/items.json): icons, hover cards and a page for each item.
+import { h, setKids } from './dom.js';
+
+export const catalogue = { loaded: false, generated: '', rarities: [], items: [], recipes: [], skins: [], quests: [], cosmetics: [], vendors: [], nodes: [] };
+const byId = new Map();
+const byName = new Map();
+const uses = [];
+const RANKS = ['Apprentice', 'Journeyman', 'Expert', 'Artisan', 'Mastercrafter'];
+
+const blank = () => ({ madeBy: [], usedIn: [], teaches: [], unlocks: [], unlockedBy: [], questNeed: [], questReward: [], cosmetics: [], cost: null, vendors: [], nodes: [] });
+const use = (i) => (uses[i] ||= blank());
+
+export async function loadItems() {
+  const data = await fetch('data/items.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (!data) return false;
+  Object.assign(catalogue, data, { loaded: true });
+  data.items.forEach((item, i) => {
+    item.ix = i;
+    byId.set(item.id, item);
+    const key = item.n.toLowerCase();
+    if (!byName.has(key)) byName.set(key, item);
+  });
+  for (const r of data.recipes) {
+    use(r.o).madeBy.push(r);
+    use(r.by).teaches.push(r);
+    for (const [i, count] of r.in) use(i).usedIn.push({ r, count });
+  }
+  for (const [recipe, skin] of data.skins) {
+    use(recipe).unlocks.push(skin);
+    use(skin).unlockedBy.push(recipe);
+  }
+  for (const q of data.quests) {
+    for (const [i, count] of q.rw) use(i).questReward.push({ q, count });
+    for (const s of q.st) for (const [i, count] of s.it) use(i).questNeed.push({ q, s, count });
+  }
+  for (const c of data.cosmetics) {
+    for (const [i, count] of c.c) use(i).cosmetics.push({ c, count });
+    if (c.o !== undefined) use(c.o).cost = c.c;
+  }
+  for (const v of data.vendors) for (const i of v.it) use(i).vendors.push(v);
+  for (const [name, i] of data.nodes) use(i).nodes.push(name);
+  return true;
+}
+
+// Finds an item by its id, or by the exact name someone typed.
+export const itemOf = (key) => (key ? byId.get(key) || byName.get(String(key).toLowerCase()) || null : null);
+
+export function itemIcon(item, extra = '') {
+  return h(
+    'span',
+    { class: `item-icon r${item ? item.r : 0}${item && item.i ? '' : ' none'}${extra ? ` ${extra}` : ''}` },
+    item && item.i ? h('img', { src: `icons/${item.i}.webp`, alt: '', loading: 'lazy', decoding: 'async' }) : null,
+  );
+}
+
+// A link to the item's page. Hovering it shows the item card.
+export function itemLink(item, text) {
+  if (!item) return text || '';
+  return h('a', { class: 'item-link', href: `#/item/${encodeURIComponent(item.id)}`, 'data-item': item.id }, text || item.n);
+}
+
+const rarityName = (item) => catalogue.rarities[item.r] || '';
+const kindLine = (item) => [rarityName(item), item.t].filter(Boolean).join(' · ');
+const times = (n) => `${n.toLocaleString('en')}×`;
+
+/* ------------------------------------------------------------ hover card */
+
+let tip;
+let tipFor = null;
+
+function showTip(anchor) {
+  const item = itemOf(anchor.dataset.item);
+  if (!item) return;
+  tipFor = anchor;
+  tip ||= document.body.appendChild(h('div', { id: 'item-tip', role: 'tooltip', hidden: true }));
+  setKids(
+    tip,
+    itemIcon(item, 'big'),
+    h(
+      'div',
+      { class: 'tip-text' },
+      h('strong', { class: `rarity-text r${item.r}` }, item.n),
+      h('span', { class: 'tip-kind' }, kindLine(item)),
+      item.d ? h('p', null, item.d) : null,
+      item.v ? h('span', { class: 'tip-kind' }, `Base value ${item.v.toLocaleString('en')}`) : null,
+      anchor.tagName === 'A' ? h('span', { class: 'tip-hint' }, 'Click for where to find it and what it is used for') : null,
+    ),
+  );
+  tip.hidden = false;
+  const a = anchor.getBoundingClientRect();
+  const t = tip.getBoundingClientRect();
+  const gap = 10;
+  let left = a.right + gap;
+  if (left + t.width > innerWidth - 8) left = a.left - t.width - gap;
+  if (left < 8) left = Math.max(8, Math.min(a.left, innerWidth - t.width - 8));
+  let top = a.top + a.height / 2 - t.height / 2;
+  if (left <= a.right && left + t.width >= a.left) top = a.bottom + gap;
+  top = Math.max(8, Math.min(top, innerHeight - t.height - 8));
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+}
+
+function hideTip() {
+  tipFor = null;
+  if (tip) tip.hidden = true;
+}
+
+export function initItemTips() {
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const anchor = e.target.closest ? e.target.closest('[data-item]') : null;
+    if (anchor && anchor !== tipFor) showTip(anchor);
+    else if (!anchor && tipFor) hideTip();
+  });
+  document.addEventListener('focusin', (e) => {
+    const anchor = e.target.closest ? e.target.closest('[data-item]') : null;
+    if (anchor) showTip(anchor);
+  });
+  document.addEventListener('focusout', hideTip);
+  document.addEventListener('scroll', hideTip, true);
+  document.addEventListener('pointerdown', hideTip);
+  window.addEventListener('hashchange', hideTip);
+}
+
+/* ------------------------------------------------------------- item page */
+
+// One item with its picture, as a link.
+function ref(i, count) {
+  const item = catalogue.items[i];
+  return h('span', { class: 'item-ref' }, itemIcon(item), h('span', null, count ? `${times(count)} ` : '', itemLink(item)));
+}
+
+const skillLine = (r) => `${r.p.join(', ') || 'Any profession'} · skill ${r.l || 0} (${RANKS[Math.min(4, Math.floor((r.l || 0) / 75))]})`;
+
+function recipeCard(r, self) {
+  const product = catalogue.items[r.o];
+  return h(
+    'li',
+    { class: 'card' },
+    h('div', { class: 'card-head' }, itemIcon(product, 'mid'), h('div', null, h('div', { class: 'card-title' }, r.o === self ? product.n : itemLink(product)), h('div', { class: 'card-sub' }, skillLine(r)))),
+    h(
+      'div',
+      { class: 'card-line' },
+      h('span', { class: 'card-label' }, 'Needs'),
+      h('span', { class: 'refs' }, r.in.length ? r.in.map(([i, c]) => (i === self ? h('span', { class: 'item-ref self' }, itemIcon(catalogue.items[i]), h('span', null, `${times(c)} ${catalogue.items[i].n}`)) : ref(i, c))) : 'Nothing listed in the game files'),
+    ),
+    r.by !== self ? h('div', { class: 'card-line' }, h('span', { class: 'card-label' }, 'Recipe'), h('span', { class: 'refs' }, ref(r.by))) : null,
+  );
+}
+
+function section(title, note, ...kids) {
+  const body = kids.flat(Infinity).filter(Boolean);
+  if (!body.length) return null;
+  return h('section', { class: 'page-block' }, h('h2', null, title), note ? h('p', { class: 'muted' }, note) : null, body);
+}
+
+// A list that shows the first rows and a button for the rest.
+function shortList(rows, limit, cls) {
+  if (!rows.length) return null;
+  const list = h('ul', { class: cls });
+  let all = rows.length <= limit;
+  const more = h('button', { type: 'button', class: 'link-btn' });
+  const render = () => {
+    setKids(list, all ? rows : rows.slice(0, limit));
+    more.hidden = rows.length <= limit;
+    more.textContent = all ? 'Show fewer' : `Show all ${rows.length}`;
+  };
+  more.addEventListener('click', () => {
+    all = !all;
+    render();
+  });
+  render();
+  return [list, more];
+}
+
+function searchBox() {
+  const results = h('div', { class: 'page-search-results', hidden: true });
+  const input = h('input', {
+    type: 'search',
+    placeholder: 'Find another item…',
+    'aria-label': 'Find another item',
+    autocomplete: 'off',
+    spellcheck: false,
+    oninput: () => {
+      const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = words.length ? searchItems(words, 8) : [];
+      results.hidden = !words.length;
+      setKids(results, found.length ? found.map((item) => h('a', { class: 'result', href: `#/item/${encodeURIComponent(item.id)}` }, itemIcon(item), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, item.n), h('span', { class: 'result-sub' }, kindLine(item))))) : h('p', { class: 'muted' }, 'No item with that name.'));
+    },
+    onkeydown: (e) => {
+      const first = results.querySelector('a');
+      if (e.key === 'Enter' && first) first.click();
+    },
+  });
+  return h('div', { class: 'page-search' }, input, results);
+}
+
+// Items whose name holds every word, names that start with the query first.
+export function searchItems(words, limit) {
+  const query = words.join(' ');
+  const out = [];
+  for (const item of catalogue.items) {
+    const name = item.n.toLowerCase();
+    if (words.every((w) => name.includes(w))) out.push({ item, rank: name === query ? 0 : name.startsWith(query) ? 1 : 2 });
+  }
+  out.sort((a, b) => a.rank - b.rank || a.item.n.length - b.item.n.length || a.item.n.localeCompare(b.item.n));
+  return out.slice(0, limit).map((x) => x.item);
+}
+
+const questName = (q) => `${q.n} (${q.npc}${q.m ? ', monthly' : ''})`;
+
+// ctx: { drops(item), opens(item), keyPoints(item), typeIcon(cat), formatChance(n), dateText, onBack(), onShowOnMap(item) }
+export function renderItemPage(root, id, ctx) {
+  const item = itemOf(id);
+  const back = h('button', { type: 'button', class: 'btn', onclick: ctx.onBack }, '← Back to the map');
+  if (!item) {
+    setKids(root, h('div', { class: 'page-inner' }, h('header', { class: 'page-bar' }, back, searchBox()), h('p', { class: 'muted' }, catalogue.loaded ? 'There is no item with that name.' : 'The item list could not be loaded.')));
+    return null;
+  }
+  const u = uses[item.ix] || blank();
+  const drops = ctx.drops(item);
+  const opens = ctx.opens(item);
+  const keyPoints = ctx.keyPoints(item);
+
+  const dropRows = drops.map(({ cat, chance, always }) =>
+    h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name, cat.enemy ? h('small', null, 'enemy') : null, always ? h('small', null, 'always') : null), h('span', { class: 'loot-chance' }, ctx.formatChance(chance))),
+  );
+  const find = section(
+    'Where to find it',
+    null,
+    drops.length
+      ? h(
+          'div',
+          { class: 'sub' },
+          h('h3', null, drops.length === 1 ? 'Drops from 1 type' : `Drops from ${drops.length} types, best first`),
+          h('p', { class: 'muted' }, 'Chance of at least one each time you open or loot it.'),
+          shortList(dropRows, 10, 'drops'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => ctx.onShowOnMap(item) }, 'Show the spots on the map'),
+        )
+      : null,
+    u.nodes.length ? h('div', { class: 'sub' }, h('h3', null, 'Gathered from'), h('p', null, [...new Set(u.nodes)].join(', '))) : null,
+    u.madeBy.length ? h('div', { class: 'sub' }, h('h3', null, u.madeBy.length === 1 ? 'Crafted with this recipe' : 'Crafted with these recipes'), h('ul', { class: 'cards' }, u.madeBy.map((r) => recipeCard(r, item.ix)))) : null,
+    u.vendors.length ? h('div', { class: 'sub' }, h('h3', null, 'In the shop of'), h('p', null, u.vendors.map((v) => (v.role ? `${v.n} (${v.role})` : v.n)).join(', '))) : null,
+    u.questReward.length
+      ? h('div', { class: 'sub' }, h('h3', null, 'Quest reward'), h('ul', { class: 'plain' }, u.questReward.map(({ q, count }) => h('li', null, `${times(count)} from `, h('strong', null, q.n), ` (${q.npc}${q.m ? ', monthly' : ''})`))))
+      : null,
+    u.unlockedBy.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocked by'), h('div', { class: 'refs' }, u.unlockedBy.map((i) => ref(i)))) : null,
+    u.cost ? h('div', { class: 'sub' }, h('h3', null, 'Costs'), h('div', { class: 'refs' }, u.cost.map(([i, c]) => ref(i, c)))) : null,
+  );
+
+  const cosRows = u.cosmetics.map(({ c, count }) => h('li', null, `${times(count)} for `, c.o !== undefined ? itemLink(catalogue.items[c.o], c.n) : h('strong', null, c.n), h('small', null, ` ${c.k}`)));
+  const used = section(
+    'What it is used for',
+    null,
+    u.usedIn.length
+      ? h('div', { class: 'sub' }, h('h3', null, u.usedIn.length === 1 ? 'Ingredient in 1 recipe' : `Ingredient in ${u.usedIn.length} recipes`), h('ul', { class: 'cards' }, u.usedIn.map(({ r }) => recipeCard(r, item.ix))))
+      : null,
+    u.teaches.length ? h('div', { class: 'sub' }, h('h3', null, 'Teaches how to craft'), h('ul', { class: 'cards' }, u.teaches.map((r) => recipeCard(r, item.ix)))) : null,
+    u.unlocks.length ? h('div', { class: 'sub' }, h('h3', null, 'Unlocks'), h('div', { class: 'refs' }, u.unlocks.map((i) => ref(i)))) : null,
+    u.questNeed.length
+      ? h('div', { class: 'sub' }, h('h3', null, u.questNeed.length === 1 ? 'Needed in 1 quest step' : `Needed in ${u.questNeed.length} quest steps`), h('ul', { class: 'plain' }, u.questNeed.map(({ q, s }) => h('li', null, s.t, h('small', null, ` ${questName(q)}`)))))
+      : null,
+    opens.length || keyPoints
+      ? h(
+          'div',
+          { class: 'sub' },
+          h('h3', null, 'Opens'),
+          opens.length ? h('ul', { class: 'drops' }, opens.map((cat) => h('li', null, ctx.typeIcon(cat), h('span', { class: 'drop-name' }, cat.name)))) : null,
+          keyPoints ? h('p', { class: 'muted' }, keyPoints === 1 ? '1 point on the map is marked as costing this key.' : `${keyPoints} points on the map are marked as costing this key.`) : null,
+        )
+      : null,
+    cosRows.length ? h('div', { class: 'sub' }, h('h3', null, cosRows.length === 1 ? 'Material for 1 cosmetic' : `Material for ${cosRows.length} cosmetics`), shortList(cosRows, 8, 'plain')) : null,
+  );
+
+  setKids(
+    root,
+    h(
+      'div',
+      { class: 'page-inner' },
+      h('header', { class: 'page-bar' }, back, searchBox()),
+      h(
+        'div',
+        { class: 'page-head' },
+        itemIcon(item, 'huge'),
+        h(
+          'div',
+          null,
+          h('h1', { class: `rarity-text r${item.r}` }, item.n),
+          h('p', { class: 'page-kind' }, kindLine(item), item.v ? ` · Base value ${item.v.toLocaleString('en')}` : ''),
+          item.d ? h('p', { class: 'page-desc' }, item.d) : null,
+        ),
+      ),
+      find,
+      used,
+      !find && !used ? h('p', { class: 'muted' }, 'The game files list no source and no use for this item yet.') : null,
+      !find && used ? h('p', { class: 'muted' }, 'The game files list no container, enemy or recipe that gives this item.') : null,
+      find && !used ? h('p', { class: 'muted' }, 'The game files list no recipe, quest or lock that uses this item.') : null,
+      h('p', { class: 'muted page-foot' }, `Read from the game files${ctx.dateText ? `, ${ctx.dateText}` : ''}. Skill levels, base values and quest rewards come from fields without a name in the files, so treat them as likely, not certain.`),
+    ),
+  );
+  return item;
+}
