@@ -547,6 +547,33 @@ a.result {
   padding: 16px 10px 2px;
 }
 
+/* how many points show at once: one quiet row under the head of the legend */
+.detail-row {
+  padding: 0 10px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 2px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.detail-row .segmented {
+  justify-self: end;
+}
+
+.detail-row small {
+  grid-column: 1 / -1;
+  min-height: 1.3em;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.detail-row small:empty {
+  display: none;
+}
+
 .filters-total,
 .group-count,
 .filter-count {
@@ -3269,6 +3296,67 @@ body.route-open #filters {
 .segmented button.active {
   background: var(--accent);
   color: #14120f;
+}
+
+/* a number the reader sets: a figure between a minus and a plus, on one hairline */
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-2);
+}
+
+.stepper button:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+.stepper button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.stepper input {
+  width: 38px;
+  height: 28px;
+  padding: 0;
+  line-height: 28px;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.stepper input::-webkit-outer-spin-button,
+.stepper input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.stepper input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.stepper-unit {
+  margin: 0 6px 0 -7px;
+  font-size: 13px;
+  line-height: 28px;
+  color: var(--muted);
 }
 
 /* station numbers: small paper plates with ink figures, on the map and in the list */
@@ -6517,6 +6605,32 @@ body.resizing #drawer {
   text-underline-offset: 3px;
 }
 
+/* the way into the model, first thing under the name of the point */
+.show-3d {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 9px 12px 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+  transition: background 0.12s, color 0.12s;
+}
+
+.show-3d:hover,
+.show-3d:focus-visible {
+  background: var(--accent);
+  color: #14120f;
+}
+
 .foot-note {
   margin: 0;
   color: var(--faint);
@@ -6876,6 +6990,56 @@ body[data-mode='3d'] #map {
 
 #v3-layers .v3-cut button::before {
   content: none;
+}
+
+/* flying: a switch of its own before the roofs, and a plate that names the keys while it is on */
+#v3-layers .v3-free {
+  margin-right: 5px;
+  padding-right: 13px;
+  border-right: 1px solid var(--line);
+}
+
+#view3d canvas.free {
+  cursor: crosshair;
+}
+
+.v3-keys {
+  position: absolute;
+  left: 50%;
+  top: 76px;
+  z-index: 2;
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px 9px;
+  transform: translateX(-50%);
+  background: rgba(13, 12, 10, 0.86);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.v3-keys span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.v3-keys kbd {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  #v3-layers .v3-free,
+  .v3-keys {
+    display: none;
+  }
 }
 
 #v3-layers button.busy {

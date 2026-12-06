@@ -8,7 +8,9 @@ const saved = JSON.parse(localStorage.getItem('hh.route') || '{}');
 export const route = {
   open: false,
   wanted: Array.isArray(saved.wanted) ? saved.wanted : [],
-  perItem: [1, 3, 5, 0].includes(saved.perItem) ? saved.perItem : 3,
+  // how many spots are picked for each item, and the lowest chance (per cent) a spot may have to be picked
+  perItem: saved.perItem >= 1 && saved.perItem <= 20 ? Math.round(saved.perItem) : saved.perItem === 0 ? 10 : 3,
+  minChance: saved.minChance >= 0 && saved.minChance <= 100 ? saved.minChance : 1,
   endAtExit: Boolean(saved.endAtExit),
   start: null,
   picking: false,
@@ -17,7 +19,9 @@ export const route = {
 let ctx;
 let layer;
 
-const save = () => localStorage.setItem('hh.route', JSON.stringify({ wanted: route.wanted, perItem: route.perItem, endAtExit: route.endAtExit }));
+const save = () => localStorage.setItem('hh.route', JSON.stringify({ wanted: route.wanted, perItem: route.perItem, minChance: route.minChance, endAtExit: route.endAtExit }));
+// A walk with more stops than this is of no use to anybody, and the search for its order would hold the page.
+export const MAX_STOPS = 60;
 const active = () => route.open && route.plan && route.plan.stops.length > 0;
 
 // null when no route is shown, 0 for a point that is not on it, otherwise the label of the stop.
@@ -148,7 +152,12 @@ function exact(stops, start, end) {
 function order(stops, start, end) {
   if (!stops.length) return [];
   if (stops.length <= 12) return exact(stops, start, end);
-  const firsts = start ? [null] : stops;
+  // Without a start, the walk begins at one of the outermost stops: trying every stop takes too long on a long list.
+  let firsts = [null];
+  if (!start) {
+    const by = (f) => stops.reduce((a, b) => (f(b) < f(a) ? b : a));
+    firsts = [...new Set([by((p) => p.px), by((p) => -p.px), by((p) => p.py), by((p) => -p.py), ...(end ? [by((p) => -dist(p, end))] : [])])];
+  }
   let best = null;
   for (const first of firsts) {
     const seq = start ? nearestFirst(start, stops) : nearestFirst(first, stops.filter((s) => s !== first));
@@ -161,7 +170,7 @@ function order(stops, start, end) {
 }
 
 // points: [{ id, px, py, m }]. chanceAt(m, item) is a percentage, 0 when the point cannot hold the item.
-export function planRoute({ wanted, points, chanceAt, perItem, start, exits }) {
+export function planRoute({ wanted, points, chanceAt, perItem, minChance = 0, start, exits }) {
   const chances = new Map(points.map((p) => [p.id, wanted.map((item) => chanceAt(p.m, item))]));
   const useful = (p) => chances.get(p.id).filter((c) => c > 0).length;
   const chosen = new Map();
@@ -169,20 +178,30 @@ export function planRoute({ wanted, points, chanceAt, perItem, start, exits }) {
     const cands = points
       .filter((p) => chances.get(p.id)[i] > 0)
       .sort((a, b) => chances.get(b.id)[i] - chances.get(a.id)[i] || useful(b) - useful(a));
-    // A spot far worse than the best one for this item is not worth the walk, unless every spot is asked for.
+    // A spot under the chance asked for is not worth the walk.
     const best = cands.length ? chances.get(cands[0].id)[i] : 0;
-    const picked = perItem ? cands.filter((p, n) => n === 0 || chances.get(p.id)[i] >= best / 10).slice(0, perItem) : cands;
+    const picked = cands.filter((p) => chances.get(p.id)[i] >= minChance).slice(0, Math.max(1, perItem));
     for (const p of picked) chosen.set(p, [...(chosen.get(p) || []), i]);
-    return { item, found: cands.length };
+    return { item, found: cands.length, best };
   });
-  const stops = [...chosen.keys()];
+  let stops = [...chosen.keys()];
+  // Too many for one walk: the stops that give most stay.
+  const cut = Math.max(0, stops.length - MAX_STOPS);
+  if (cut) {
+    const worth = (p) => chosen.get(p).reduce((sum, i) => sum + chances.get(p.id)[i], 0);
+    stops = stops.sort((a, b) => worth(b) - worth(a)).slice(0, MAX_STOPS);
+    for (const p of [...chosen.keys()]) if (!stops.includes(p)) chosen.delete(p);
+  }
   const listed = (p, i) => chosen.get(p).includes(i) || chances.get(p.id)[i] >= 1;
   let end = null;
   let seq = [];
   if (stops.length) {
     if (exits.length) {
       let best = null;
-      for (const exit of exits) {
+      // on a long walk only the extractions nearest to its stops are tried
+      const near = (exit) => Math.min(...stops.map((p) => dist(p, exit)));
+      const tried = stops.length > 12 ? [...exits].sort((a, b) => near(a) - near(b)).slice(0, 4) : exits;
+      for (const exit of tried) {
         const s = order(stops, start, exit);
         const length = pathLength([...(start ? [start] : []), ...s, exit]);
         if (!best || length < best.length) best = { s, length, exit };
@@ -214,6 +233,7 @@ export function planRoute({ wanted, points, chanceAt, perItem, start, exits }) {
     items,
     labels,
     sides,
+    cut,
   };
 }
 
@@ -259,7 +279,7 @@ function recompute() {
   const node = (m) => ({ id: m.id, m, px: m.x * size.w, py: m.y * size.h });
   const start = route.start ? { id: 'start', px: route.start.x * size.w, py: route.start.y * size.h } : null;
   const exits = route.endAtExit ? here.filter((m) => ctx.isExit(m)).map(node) : [];
-  route.plan = planRoute({ wanted, points: here.filter((m) => !ctx.isExit(m)).map(node), chanceAt: ctx.chanceAt, perItem: route.perItem, start, exits });
+  route.plan = planRoute({ wanted, points: here.filter((m) => !ctx.isExit(m)).map(node), chanceAt: ctx.chanceAt, perItem: route.perItem, minChance: route.minChance, start, exits });
 }
 
 export function refreshRoute() {
@@ -309,7 +329,9 @@ function elsewhere(item) {
 function itemLine(entry) {
   const { item } = entry;
   let text = null;
-  if (!entry.stops) {
+  if (!entry.stops && entry.found) {
+    text = `The best spot on this map gives ${ctx.formatChance(entry.best)}, under the ${ctx.formatChance(route.minChance)} you ask for. Lower "At least" in the options to walk there.`;
+  } else if (!entry.stops) {
     const types = ctx.dropsOf(item).slice(0, 3);
     const other = elsewhere(item);
     text = `No spot on this map yet.${other ? ` Placed spots: ${other}.` : ''}${types.length ? ` Look for ${types.map((t) => `${t.cat.name} (${ctx.formatChance(t.chance)})`).join(', ')}.` : ' The game files list no container or enemy that gives it.'}`;
@@ -385,21 +407,25 @@ function render() {
       if (e.key === 'Enter' && first) first.click();
     },
   });
-  const choice = (label, value) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        class: route.perItem === value ? 'active' : '',
-        'aria-pressed': String(route.perItem === value),
-        onclick: () => {
-          route.perItem = value;
-          save();
-          refreshRoute();
-        },
-      },
-      label,
+  // A number the reader sets: typed, or stepped with the two buttons.
+  const number = (key, { min, max, step, label, unit }) => {
+    const set = (value) => {
+      const v = Math.min(max, Math.max(min, Math.round(value / step) * step));
+      if (!Number.isFinite(v) || v === route[key]) return render();
+      route[key] = Number(v.toFixed(2));
+      save();
+      route.optsOpen = true;
+      refreshRoute();
+    };
+    return h(
+      'div',
+      { class: 'stepper' },
+      h('button', { type: 'button', 'aria-label': `${label}: fewer`, disabled: route[key] <= min, onclick: () => set(route[key] - step) }, icon('minus', 14)),
+      h('input', { type: 'number', inputmode: 'decimal', min, max, step, value: route[key], 'aria-label': label, 'data-route': key, onchange: (e) => set(Number(e.target.value)) }),
+      unit ? h('span', { class: 'stepper-unit' }, unit) : null,
+      h('button', { type: 'button', 'aria-label': `${label}: more`, disabled: route[key] >= max, onclick: () => set(route[key] + step) }, icon('plus', 14)),
     );
+  };
   const hasExit = ctx.markers().some((m) => m.mapId === ctx.mapId() && ctx.isExit(m));
   const stops = plan ? plan.stops : [];
 
@@ -422,8 +448,9 @@ function render() {
                 route.optsOpen = e.target.open;
               },
             },
-            h('summary', null, h('span', null, 'Options'), h('small', null, [route.perItem ? `${route.perItem} per item` : 'every spot', route.start ? 'own start' : null, hasExit && route.endAtExit ? 'to extraction' : null].filter(Boolean).join(' \u00b7 ')), icon('down', 14)),
-            h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), h('div', { class: 'segmented' }, choice('1', 1), choice('3', 3), choice('5', 5), choice('All', 0))),
+            h('summary', null, h('span', null, 'Options'), h('small', null, [`${route.perItem} per item`, route.minChance > 0 ? `${ctx.formatChance(route.minChance)} or more` : null, route.start ? 'own start' : null, hasExit && route.endAtExit ? 'to extraction' : null].filter(Boolean).join(' \u00b7 ')), icon('down', 14)),
+            h('div', { class: 'route-option' }, h('span', null, 'Spots per item'), number('perItem', { min: 1, max: 20, step: 1, label: 'Spots per item' })),
+            h('div', { class: 'route-option' }, h('span', { title: 'Spawn chance of the spot times its loot chance. Spots under this are left out.' }, 'At least'), number('minChance', { min: 0, max: 100, step: 1, label: 'Lowest chance at a spot, per cent', unit: '%' })),
             h(
               'div',
               { class: 'route-option' },
@@ -501,6 +528,7 @@ function render() {
               ? h('li', null, h('button', { type: 'button', class: 'result', onclick: () => ctx.select(plan.end.id) }, h('span', { class: 'route-n exit' }, icon('flag', 12)), ctx.typeIcon(ctx.categoryOf(plan.end.m)), h('span', { class: 'result-text' }, h('span', { class: 'result-title' }, ctx.markerName(plan.end.m)))))
               : null,
           ),
+          plan.cut ? h('p', { class: 'muted route-note' }, `The walk is kept to the ${MAX_STOPS} stops that give most: ${plan.cut} more were left out. Ask for fewer spots per item or a higher chance.`) : null,
           h('p', { class: 'muted route-note' }, 'Chance at a stop: spawn chance of the spot times its loot chance. Legs are drawn as the crow flies: walls and rivers are not counted.'),
         ]
       : null,

@@ -194,6 +194,8 @@ function buildKind(head, material, reach = 0) {
 const SPOT_VERTEX = `
   attribute vec3 tint;
   attribute float big;
+  attribute float tier;
+  uniform vec2 reach;
   uniform float scale;
   uniform float ratio;
   varying vec3 vTint;
@@ -206,7 +208,11 @@ const SPOT_VERTEX = `
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     float size = clamp(2.6 * scale / -mv.z, 5.5, 15.0) * (1.0 + 0.9 * big);
+    // the lesser points show only within reach of the eye; the open point always
+    float far = tier > 1.5 ? reach.y : tier > 0.5 ? reach.x : 1.0e9;
+    if (big < 0.5 && -mv.z > far) size = 0.0;
     gl_PointSize = size * ratio;
+    if (size == 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
   }`;
 const SPOT_FRAGMENT = `
   uniform float veil;
@@ -231,7 +237,7 @@ const SPOT_FRAGMENT = `
     #include <colorspace_fragment>
   }`;
 
-export async function createView3d(host, { def, onPick, onHover, onProgress, onCut, light = false }) {
+export async function createView3d(host, { def, onPick, onHover, onProgress, onCut, onFree, light = false }) {
   const canvas = document.createElement('canvas');
   host.append(canvas);
   let renderer;
@@ -274,7 +280,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   controls.dampingFactor = 0.12;
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.15;
-  controls.minDistance = 3;
+  controls.minDistance = 1.5;
   controls.maxDistance = span * 1.9;
   controls.maxPolarAngle = Math.PI * 0.487;
   controls.screenSpacePanning = false;
@@ -306,6 +312,85 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   const loading = new Map();
   const totals = { bytes: 0, of: def.sceneBytes || 0 };
 
+  /* ------------------------------------------------------- the lie of the land */
+
+  // Heights of the ground on a grid, read from the plain sheet that lies under everything (`base`).
+  let terrain = null;
+  function heightField(head) {
+    const m = head.meshes[0];
+    const [lx, ly, lz, sx, sy, sz] = m.b;
+    const p = m.places;
+    const at = (i, out) => {
+      const x = lx + (m.positions[i * 3] / 65535) * sx, y = ly + (m.positions[i * 3 + 1] / 65535) * sy, z = lz + (m.positions[i * 3 + 2] / 65535) * sz;
+      out[0] = p[0] * x + p[1] * y + p[2] * z + p[9];
+      out[1] = p[3] * x + p[4] * y + p[5] * z + p[10];
+      out[2] = p[6] * x + p[7] * y + p[8] * z + p[11];
+    };
+    const v = [0, 0, 0];
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < m.v; i += 1) {
+      at(i, v);
+      x0 = Math.min(x0, v[0]); x1 = Math.max(x1, v[0]); z0 = Math.min(z0, v[2]); z1 = Math.max(z1, v[2]);
+    }
+    const n = Math.round(Math.sqrt(m.v));
+    const grid = new Float32Array(n * n).fill(NaN);
+    for (let i = 0; i < m.v; i += 1) {
+      at(i, v);
+      const gx = Math.round(((v[0] - x0) / (x1 - x0)) * (n - 1)), gz = Math.round(((v[2] - z0) / (z1 - z0)) * (n - 1));
+      // the sheet lies a little under the ground it stands in for
+      grid[gz * n + gx] = v[1] + 0.45;
+    }
+    for (let i = 0; i < grid.length; i += 1) if (Number.isNaN(grid[i])) grid[i] = i ? grid[i - 1] : 0;
+    return { n, x0, z0, dx: (x1 - x0) / (n - 1), dz: (z1 - z0) / (n - 1), grid };
+  }
+  function heightAt(x, z) {
+    if (!terrain) return 0;
+    const { n, grid } = terrain;
+    const fx = THREE.MathUtils.clamp((x - terrain.x0) / terrain.dx, 0, n - 1.001), fz = THREE.MathUtils.clamp((z - terrain.z0) / terrain.dz, 0, n - 1.001);
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz;
+    const a = grid[iz * n + ix], b = grid[iz * n + ix + 1], c = grid[(iz + 1) * n + ix], d = grid[(iz + 1) * n + ix + 1];
+    return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+  }
+  // Where a ray meets the ground, or null when it leaves the land.
+  function groundHit(from, dir, reach = 4000) {
+    if (!terrain) return null;
+    let last = 0;
+    let step = 1;
+    const p = new THREE.Vector3();
+    if (from.y < heightAt(from.x, from.z)) return null;
+    for (let t = 1; t < reach; t += step) {
+      p.copy(from).addScaledVector(dir, t);
+      if (p.y <= heightAt(p.x, p.z)) {
+        let lo = last, hi = t;
+        for (let i = 0; i < 12; i += 1) {
+          const mid = (lo + hi) / 2;
+          p.copy(from).addScaledVector(dir, mid);
+          if (p.y <= heightAt(p.x, p.z)) hi = mid;
+          else lo = mid;
+        }
+        return p.copy(from).addScaledVector(dir, hi);
+      }
+      last = t;
+      step = Math.min(8, 1 + t * 0.02);
+    }
+    return null;
+  }
+  // The floor somebody stands on near a place: that of a point of the game close by, else the ground.
+  function floorNear(x, z) {
+    const ground = heightAt(x, z);
+    let best = null;
+    let bestD = 7 * 7;
+    for (let i = 0; i < spots.length; i += 1) {
+      const d = (places[i * 3] - x) ** 2 + (places[i * 3 + 2] - z) ** 2;
+      const floor = places[i * 3 + 1] - 0.6;
+      if (d < bestD && Math.abs(floor - ground) < 1.8) {
+        bestD = d;
+        best = floor;
+      }
+    }
+    return best === null ? ground : best;
+  }
+
   function loadKind(kind) {
     if (loading.has(kind)) return loading.get(kind);
     const job = fetchWithProgress(`${def.scene}/${kind}.bin`, (n) => {
@@ -313,7 +398,9 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       if (onProgress) onProgress(totals.bytes, totals.of, false);
     })
       .then((buffer) => {
-        const group = buildKind(parseScene(buffer), sheetMaterial(kind, sheet, fit, size, cut, cutHeight), kind === 'props' || kind === 'built' ? 260 : kind === 'plants' || kind === 'loot' ? 420 : 0);
+        const head = parseScene(buffer);
+        if (kind === 'base') terrain = heightField(head);
+        const group = buildKind(head, sheetMaterial(kind, sheet, fit, size, cut, cutHeight), kind === 'props' || kind === 'built' ? 260 : kind === 'plants' || kind === 'loot' ? 420 : 0);
         group.visible = shown[kind];
         groups[kind] = group;
         scene.add(group);
@@ -329,7 +416,9 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
 
   /* ------------------------------------------------------------ the points */
 
-  const spotUniforms = () => ({ scale: { value: 1 }, ratio: { value: ratio }, veil: { value: 1 }, cutY: { value: 1e6 }, floorY: { value: -1e6 } });
+  // How far the eye sees the points of the middle and of the lowest rank (metres).
+  const REACH = new THREE.Vector2(520, 170);
+  const spotUniforms = () => ({ reach: { value: REACH }, scale: { value: 1 }, ratio: { value: ratio }, veil: { value: 1 }, cutY: { value: 1e6 }, floorY: { value: -1e6 } });
   const spotGeometry = new THREE.BufferGeometry();
   const solid = new THREE.Points(spotGeometry, new THREE.ShaderMaterial({ uniforms: spotUniforms(), vertexShader: SPOT_VERTEX, fragmentShader: SPOT_FRAGMENT, transparent: true, depthWrite: false }));
   const ghost = new THREE.Points(spotGeometry, new THREE.ShaderMaterial({ uniforms: spotUniforms(), vertexShader: SPOT_VERTEX, fragmentShader: SPOT_FRAGMENT, transparent: true, depthWrite: false, depthTest: false }));
@@ -348,6 +437,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     places = new Float32Array(list.length * 3);
     const tint = new Float32Array(list.length * 3);
     const big = new Float32Array(list.length);
+    const tier = new Float32Array(list.length);
     const colour = new THREE.Color();
     list.forEach((s, i) => {
       const [x, z] = worldOf(def, s.x, s.y);
@@ -355,10 +445,12 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       colour.set(s.color);
       tint.set([colour.r, colour.g, colour.b], i * 3);
       big[i] = s.id === selected ? 1 : 0;
+      tier[i] = s.tier || 0;
     });
     spotGeometry.setAttribute('position', new THREE.BufferAttribute(places, 3));
     spotGeometry.setAttribute('tint', new THREE.BufferAttribute(tint, 3));
     spotGeometry.setAttribute('big', new THREE.BufferAttribute(big, 1));
+    spotGeometry.setAttribute('tier', new THREE.BufferAttribute(tier, 1));
     touch();
   }
 
@@ -373,7 +465,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     const i = spots.findIndex((s) => s.id === id);
     // with the roofs off, the cut follows the point that is open
     if (i >= 0 && cut.constant < UNCUT) setCut(places[i * 3 + 1] - 0.6 + STOREY);
-    if (i >= 0 && (fly || !onScreen(i, right))) flyTo(places[i * 3], places[i * 3 + 1], places[i * 3 + 2], fly);
+    if (i >= 0 && (fly || (!free && !onScreen(i, right)))) flyTo(places[i * 3], places[i * 3 + 1], places[i * 3 + 2], fly);
     touch();
   }
 
@@ -381,7 +473,13 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   const STOREY = 2;
   // How far the eye may be from what it looks at before the roofs are put back (metres).
   const CUT_REACH = 140;
-  function setCut(y) {
+  // The roofs open by themselves when the eye comes this close, and close again when it is this far off.
+  const OWN_IN = 24;
+  const OWN_OUT = 42;
+  // 'own' when the roofs were opened by getting close, 'held' when they were put back by hand while close
+  let roofsBy = null;
+  function setCut(y, by = null) {
+    roofsBy = by;
     cut.constant = y === null ? UNCUT : y;
     cutHeight.value = cut.constant;
     // inside a house a point may sit within the model of its own chest: it is drawn over it
@@ -399,6 +497,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   function inside(id, { right = 0, bottom = 0 } = {}) {
     const i = spots.findIndex((s) => s.id === id);
     if (i < 0) return false;
+    if (free) setFree(false);
     const x = places[i * 3], y = places[i * 3 + 1] - 0.6, z = places[i * 3 + 2];
     setCut(y + STOREY);
     const from = { target: controls.target.clone(), offset: camera.position.clone().sub(controls.target) };
@@ -427,6 +526,15 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     probe.set(places[i * 3], places[i * 3 + 1], places[i * 3 + 2]).project(camera);
     return probe;
   }
+  // Whether the eye is close enough to a point for it to be drawn (see the reach in the shader).
+  const gaze = new THREE.Vector3();
+  const off = new THREE.Vector3();
+  function within(i) {
+    const t = spots[i].tier || 0;
+    if (!t || spots[i].id === selected) return true;
+    off.set(places[i * 3], places[i * 3 + 1], places[i * 3 + 2]).sub(camera.position);
+    return off.dot(gaze) <= (t > 1 ? REACH.y : REACH.x);
+  }
   function onScreen(i, right = 0) {
     const p = project(i);
     const free = 1 - (2 * (right + 30)) / Math.max(1, host.clientWidth);
@@ -439,7 +547,9 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     const hgt = host.clientHeight;
     let best = -1;
     let bestD = reach * reach;
+    camera.getWorldDirection(gaze);
     for (let i = 0; i < spots.length; i += 1) {
+      if (!within(i)) continue;
       const p = project(i);
       if (p.z > 1 || p.z < -1) continue;
       const dx = (p.x * 0.5 + 0.5) * w - x;
@@ -455,16 +565,145 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
 
   let flight = null;
   function flyTo(x, y, z, close) {
+    if (free) setFree(false);
     const from = { target: controls.target.clone(), offset: camera.position.clone().sub(controls.target) };
     const offset = from.offset.clone();
     if (close && offset.length() > 140) offset.setLength(140);
     flight = { from, to: new THREE.Vector3(x, y, z), offset, t0: performance.now(), ms: 650 };
   }
 
+  /* -------------------------------------------------------------- free look */
+
+  // Flying: the eye turns where it is and moves the way it looks, instead of circling a place on the ground.
+  let free = false;
+  let shift = false;
+  let yaw = 0;
+  let pitch = 0;
+  const keys = new Set();
+  const MOVES = { KeyW: [0, 0, 1], ArrowUp: [0, 0, 1], KeyS: [0, 0, -1], ArrowDown: [0, 0, -1], KeyA: [-1, 0, 0], ArrowLeft: [-1, 0, 0], KeyD: [1, 0, 0], ArrowRight: [1, 0, 0], KeyE: [0, 1, 0], Space: [0, 1, 0], KeyQ: [0, -1, 0], KeyC: [0, -1, 0] };
+  const typing = (el) => el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  const onKeyDown = (e) => {
+    shift = e.shiftKey;
+    if (!free || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (MOVES[e.code]) {
+      keys.add(e.code);
+      e.preventDefault();
+      touch();
+    }
+  };
+  const onKeyUp = (e) => {
+    shift = e.shiftKey;
+    keys.delete(e.code);
+  };
+  const onBlur = () => keys.clear();
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  const aim = () => {
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    touch();
+  };
+  function setFree(on) {
+    if (on === free) return;
+    free = on;
+    flight = null;
+    keys.clear();
+    controls.enabled = !on;
+    const dir = camera.getWorldDirection(new THREE.Vector3());
+    if (on) {
+      yaw = Math.atan2(-dir.x, -dir.z);
+      pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+      aim();
+    } else {
+      // back to circling: around the place on the ground the eye was looking at
+      let to = groundHit(camera.position, dir, 600);
+      if (!to) {
+        const flat = new THREE.Vector3(dir.x, 0, dir.z);
+        if (flat.lengthSq() < 1e-6) flat.copy(north);
+        to = camera.position.clone().addScaledVector(flat.normalize(), 40);
+        to.y = Math.min(heightAt(to.x, to.z), camera.position.y - 3);
+      }
+      controls.target.copy(to);
+      controls.update();
+    }
+    canvas.classList.toggle('free', on);
+    touch();
+    if (onFree) onFree(on);
+  }
+  // one step of flying, for the time since the last frame
+  const step = new THREE.Vector3();
+  const ahead = new THREE.Vector3();
+  const aside = new THREE.Vector3();
+  function fly(seconds, fast) {
+    step.set(0, 0, 0);
+    for (const code of keys) step.add(ahead.fromArray(MOVES[code]));
+    if (!step.lengthSq()) return;
+    camera.getWorldDirection(ahead);
+    aside.crossVectors(ahead, camera.up).normalize();
+    // quick high up, slow among the houses
+    const over = Math.abs(camera.position.y - heightAt(camera.position.x, camera.position.z));
+    const speed = THREE.MathUtils.clamp(over * 0.9, 5, 320) * (fast ? 3.2 : 1);
+    const { x, y, z } = step.normalize();
+    camera.position.addScaledVector(aside, x * speed * seconds).addScaledVector(ahead, z * speed * seconds);
+    camera.position.y += y * speed * seconds;
+  }
+
+  // The wheel takes the eye all the way to what is under the pointer: the place the eye circles is first set on the
+  // ground there (or on the floor of an open storey), whatever height it had before.
+  const ray = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  function pointerRay(e) {
+    const box = canvas.getBoundingClientRect();
+    pointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
+    camera.updateMatrixWorld();
+    ray.setFromCamera(pointer, camera);
+    return ray.ray;
+  }
+  function seat(e) {
+    const { origin, direction } = pointerRay(e);
+    let level;
+    if (cut.constant < UNCUT) level = cut.constant - STOREY;
+    else {
+      const hit = groundHit(origin, direction);
+      level = hit ? hit.y : heightAt(controls.target.x, controls.target.z);
+    }
+    const look = controls.target.clone().sub(camera.position).normalize();
+    if (look.y > -0.03) return;
+    const t = (level - camera.position.y) / look.y;
+    if (t > 0.4) controls.target.copy(camera.position).addScaledVector(look, t);
+  }
+  host.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.target !== canvas) return;
+      flight = null;
+      if (!free) return seat(e);
+      e.preventDefault();
+      e.stopPropagation();
+      const { origin, direction } = pointerRay(e);
+      const hit = groundHit(origin, direction);
+      const far = hit ? hit.distanceTo(origin) : 120;
+      const length = THREE.MathUtils.clamp(far * 0.16, 0.5, 220) * (e.deltaY < 0 ? 1 : -1);
+      camera.position.addScaledVector(direction, length);
+      touch();
+    },
+    { capture: true, passive: false },
+  );
+
   let down = null;
   canvas.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY, button: e.button };
+    down = { x: e.clientX, y: e.clientY, button: e.button, lastX: e.clientX, lastY: e.clientY };
     flight = null;
+    if (free) canvas.setPointerCapture(e.pointerId);
+    else if (e.pointerType !== 'touch') seat(e);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!free || !down || !e.buttons) return;
+    yaw -= (e.clientX - down.lastX) * 0.0034;
+    pitch = THREE.MathUtils.clamp(pitch - (e.clientY - down.lastY) * 0.0034, -1.5, 1.5);
+    down.lastX = e.clientX;
+    down.lastY = e.clientY;
+    aim();
   });
   canvas.addEventListener('pointerup', (e) => {
     if (!down || down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
@@ -509,6 +748,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
   resize();
 
   let running = true;
+  let lastFrame = performance.now();
   let frames = 0;
   let lastMs = 0;
   function frame(now) {
@@ -522,19 +762,32 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       if (t >= 1) flight = null;
       dirty = true;
     }
-    controls.update();
+    const seconds = Math.min(0.25, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (free) {
+      if (keys.size) {
+        fly(seconds, shift);
+        dirty = true;
+      }
+    } else controls.update();
     if (!dirty) return;
     dirty = false;
     // the far haze follows the height of the eye, so the whole sheet is clear from above and soft at the rim close up
-    const height = camera.position.distanceTo(controls.target);
+    const height = free ? Math.max(3, Math.abs(camera.position.y - heightAt(camera.position.x, camera.position.z))) : camera.position.distanceTo(controls.target);
     // from far above a cut would slice the whole land: the roofs come back by themselves
-    if (cut.constant < UNCUT && !flight && height > CUT_REACH) {
+    if (cut.constant < UNCUT && !flight && height > (roofsBy === 'own' ? OWN_OUT : CUT_REACH)) {
       setCut(null);
+      if (onCut) onCut();
+    }
+    if (roofsBy === 'held' && height > OWN_OUT) roofsBy = null;
+    // close over the houses the roofs open by themselves, so the wheel alone leads into a room
+    if (!free && !flight && cut.constant >= UNCUT && roofsBy !== 'held' && terrain && height < OWN_IN && camera.position.y - controls.target.y > height * 0.5) {
+      setCut(floorNear(controls.target.x, controls.target.z) + STOREY, 'own');
       if (onCut) onCut();
     }
     scene.fog.near = height * 1.5 + 300;
     scene.fog.far = height * 3 + 1500;
-    camera.near = Math.max(0.5, height / 400);
+    camera.near = Math.max(0.15, height / 400);
     camera.far = height * 3 + 2500;
     camera.updateProjectionMatrix();
     for (const kind of ['built', 'loot', 'props', 'plants']) {
@@ -573,13 +826,31 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     inside,
     // true while everything stands, false while a storey is cut open
     roofs: () => cut.constant >= UNCUT,
-    closeRoofs: () => setCut(null),
+    // by hand; while the eye stays close they do not open again by themselves
+    closeRoofs: () => setCut(null, 'held'),
+    // the roofs off over where the eye is, when no point is open to cut over
+    openRoofs() {
+      const at = free ? camera.position : controls.target;
+      setCut((free ? Math.min(floorNear(at.x, at.z), at.y - 1.6) : floorNear(at.x, at.z)) + STOREY);
+    },
+    free: () => free,
+    setFree,
     // the cut a step lower or higher, for a low roof or a tall cupboard
     nudgeCut(step) {
       if (cut.constant < UNCUT) setCut(cut.constant + step);
     },
-    home,
+    home() {
+      if (free) setFree(false);
+      flight = null;
+      home();
+    },
     zoom(step) {
+      if (free) {
+        const dir = camera.getWorldDirection(new THREE.Vector3());
+        const hit = groundHit(camera.position, dir);
+        camera.position.addScaledVector(dir, THREE.MathUtils.clamp((hit ? hit.distanceTo(camera.position) : 120) * 0.3, 1, 300) * (step > 0 ? 1 : -1));
+        return touch();
+      }
       const offset = camera.position.clone().sub(controls.target);
       const length = THREE.MathUtils.clamp(offset.length() * (step > 0 ? 0.62 : 1.6), controls.minDistance, controls.maxDistance);
       flight = { from: { target: controls.target.clone(), offset }, to: controls.target.clone(), offset: offset.clone().setLength(length), t0: performance.now(), ms: 320 };
@@ -587,6 +858,7 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
     // Puts the eye over a place of the sheet: how far away, how steeply it looks down (degrees) and turned how far from north.
     lookAt(x, y, distance, tilt = 50, turn = 0, height = 0) {
       const [wx, wz] = worldOf(def, x, y);
+      if (free) setFree(false);
       flight = null;
       controls.target.set(wx, height, wz);
       const back = north.clone().multiplyScalar(-1).applyAxisAngle(new THREE.Vector3(0, 1, 0), (-turn * Math.PI) / 180);
@@ -601,8 +873,18 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       calls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
       spots: spots.length,
+      // how many of them the eye is close enough to see
+      seen: (() => {
+        camera.getWorldDirection(gaze);
+        let n = 0;
+        for (let i = 0; i < spots.length; i += 1) if (within(i)) n += 1;
+        return n;
+      })(),
       selected,
       cut: cut.constant < UNCUT ? cut.constant : null,
+      free,
+      eye: camera.position.toArray(),
+      ground: heightAt(controls.target.x, controls.target.z),
       distance: camera.position.distanceTo(controls.target),
       target: controls.target.toArray(),
       kinds: Object.fromEntries(Object.entries(groups).map(([kind, g]) => [kind, g.visible ? g.children.length : 0])),
@@ -621,10 +903,14 @@ export async function createView3d(host, { def, onPick, onHover, onProgress, onC
       if (i < 0) return null;
       camera.updateMatrixWorld();
       const p = project(i);
-      return { x: (p.x * 0.5 + 0.5) * host.clientWidth, y: (0.5 - p.y * 0.5) * host.clientHeight, front: p.z < 1 };
+      camera.getWorldDirection(gaze);
+      return { x: (p.x * 0.5 + 0.5) * host.clientWidth, y: (0.5 - p.y * 0.5) * host.clientHeight, front: p.z < 1 && within(i) };
     },
     destroy() {
       running = false;
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       watcher.disconnect();
       controls.dispose();
       scene.traverse((obj) => {

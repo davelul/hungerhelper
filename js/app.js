@@ -67,6 +67,8 @@ const state = {
   hidden: new Set(JSON.parse(localStorage.getItem('hh.hidden') || '[]')),
   // whether the spots that lie inside a dungeon are drawn; they sit under the buildings of the sheet
   underground: localStorage.getItem('hh.under') !== '0',
+  // 'auto': the finest points from afar and more close up; 'all': every point always
+  detail: localStorage.getItem('hh.detail') === 'all' ? 'all' : 'auto',
   query: '',
   selectedId: null,
   edit: null,
@@ -438,7 +440,8 @@ function initMap() {
   });
   // Close up, the dots in view turn into pins; farther out they are dots again.
   map.on('moveend', () => {
-    if (gameShown.length) placePins();
+    if (detailLevel() !== levelShown) syncPins();
+    else if (gameShown.length) placePins();
   });
 
   $('#zoom-controls').addEventListener('click', (e) => {
@@ -585,9 +588,74 @@ function pinLabel(m) {
   return parts.join(' · ');
 }
 
+/* ------------------------------------------------- fewer points from afar */
+
+// A sheet holds thousands of spots. From afar only the finest show; the rest come as the eye gets closer.
+// 0: always there, 1: from the middle distance, 2: only close up.
+const RARITY_WORTH = [1, 3, 10, 30, 100, 300];
+let tiers = null;
+function typeTiers() {
+  if (tiers) return tiers;
+  tiers = new Map();
+  const count = new Map();
+  let total = 0;
+  for (const m of state.markers.values()) {
+    if (!m.game) continue;
+    count.set(m.categoryId, (count.get(m.categoryId) || 0) + 1);
+    total += 1;
+  }
+  // What one visit is worth: the chance that it is there times the rarity of what it holds.
+  const scored = [...count.keys()].map((id) => {
+    const cat = state.categories.get(id) || {};
+    const spawn = Array.isArray(cat.spawn) ? (cat.spawn[0] + cat.spawn[1]) / 2 : cat.spawn === undefined || cat.spawn === null ? 100 : cat.spawn;
+    const worth = gameLoot(cat).reduce((sum, t) => sum + t.rows.reduce((n, r) => n + (r.chance / 100) * RARITY_WORTH[r.rarity], 0), 0);
+    return { id, cat, score: (worth * spawn) / 100 };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  let seen = 0;
+  for (const { id, cat } of scored) {
+    // ways out, ways in, minibosses and one-of-a-kind finds always count; other spawners only close up
+    const fixed = cat.spawner ? (/miniboss/i.test(cat.name) ? 0 : 2) : !cat.sources || count.get(id) <= 2 ? 0 : null;
+    tiers.set(id, fixed !== null ? fixed : seen < total * 0.07 ? 0 : seen < total * 0.36 ? 1 : 2);
+    if (fixed === null) seen += count.get(id);
+  }
+  return tiers;
+}
+const tierOf = (m) => (!m.game || m.note || (m.media && m.media.length) ? 0 : (typeTiers().get(m.categoryId) ?? 2));
+// Everything shows, whatever the distance, when a search, a type filter or a route has already narrowed it down.
+const detailOff = () => state.detail === 'all' || Boolean(state.only) || tokensOf(state.query).length > 0 || routeShowsAllPins();
+// How much of the points the flat map shows now: 0, 1 or 2, by how much of the sheet is in view.
+function detailLevel() {
+  if (detailOff() || !map || !mapSize) return 2;
+  const b = map.getBounds();
+  const part = Math.min((b.getEast() - b.getWest()) / mapSize.w, (b.getNorth() - b.getSouth()) / mapSize.h);
+  return part > 0.62 ? 0 : part > 0.27 ? 1 : 2;
+}
+let levelShown = 2;
+let shownAll = 0;
+function renderDetailNote() {
+  const note = $('#detail-note');
+  if (!note) return;
+  const three3 = document.body.dataset.mode === '3d';
+  note.textContent =
+    state.detail === 'all'
+      ? ''
+      : three3
+        ? 'The finest spots from afar, the rest as you come closer.'
+        : levelShown === 2
+          ? detailOff()
+            ? ''
+            : 'This close, every spot shows.'
+          : `${gameShown.length.toLocaleString('en')} of ${shownAll.toLocaleString('en')} spots: zoom in for the rest.`;
+}
+
 function syncPins() {
   const shown = visibleMarkers();
-  gameShown = shown.filter((m) => m.game);
+  levelShown = detailLevel();
+  const game = shown.filter((m) => m.game);
+  shownAll = game.length;
+  gameShown = levelShown === 2 ? game : game.filter((m) => m.id === state.selectedId || tierOf(m) <= levelShown);
+  renderDetailNote();
   placePins(shown.filter((m) => !m.game));
   if (three) three.setSpots(spots3d(shown), state.selectedId);
 }
@@ -680,11 +748,12 @@ function spots3d(shown = visibleMarkers()) {
   const zs = (heights && heights.maps[state.mapId]) || [];
   const game = [];
   const out = [];
+  const off = detailOff();
   for (const m of shown) {
     if (!m.game) continue;
     const z = zs[Number(m.id.slice(m.id.lastIndexOf('-') + 1))] || 0;
     game.push([m.x, m.y, z]);
-    out.push({ id: m.id, x: m.x, y: m.y, z, color: categoryOf(m).color });
+    out.push({ id: m.id, x: m.x, y: m.y, z, color: categoryOf(m).color, tier: off ? 0 : tierOf(m) });
   }
   // A point somebody placed has no height of its own: it takes the height of the nearest spot of the game.
   let all = null;
@@ -731,7 +800,25 @@ const LAYERS_3D = [
 function renderLayers3d() {
   if (!three) return;
   const roofs = three.roofs();
+  const free = three.free();
+  let keysPlate = stage3d.querySelector('.v3-keys');
+  if (free && !keysPlate) {
+    keysPlate = h('div', { class: 'v3-keys', role: 'note' }, KEYS_3D.map(([key, what]) => h('span', null, h('kbd', null, key), what)));
+    stage3d.append(keysPlate);
+  } else if (!free && keysPlate) keysPlate.remove();
   setKids($('#v3-layers'), [
+    // Flying: the eye turns where it is and moves the way it looks.
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'v3-free',
+        'aria-pressed': String(free),
+        title: free ? 'Back to moving over the map' : 'Fly freely: W A S D to move, drag to look around',
+        onclick: () => three.setFree(!three.free()),
+      },
+      'Free look',
+    ),
     // Off: the storey of the open point lies open from above. On again: everything stands.
     h(
       'button',
@@ -739,11 +826,11 @@ function renderLayers3d() {
         type: 'button',
         class: 'v3-roofs',
         'aria-pressed': String(roofs),
-        title: roofs ? 'Cut the roofs away over the open point' : 'Put the roofs back',
+        title: roofs ? 'Cut the roofs away, to look into the houses' : 'Put the roofs back',
         onclick: () => {
           if (!three.roofs()) three.closeRoofs();
-          else if (state.selectedId) three.inside(state.selectedId, { right: panelWidth(), bottom: panelDepth() });
-          else toast('Open a point first: the roofs are cut away just above it.');
+          else if (state.selectedId && !three.free()) three.inside(state.selectedId, { right: panelWidth(), bottom: panelDepth() });
+          else three.openRoofs();
           renderLayers3d();
         },
       },
@@ -782,6 +869,15 @@ function renderLayers3d() {
     ),
   ]);
 }
+
+const KEYS_3D = [
+  ['W A S D', 'move'],
+  ['Drag', 'look around'],
+  ['Q E', 'down, up'],
+  ['Shift', 'faster'],
+  ['Wheel', 'forward, back'],
+  ['Esc', 'leave'],
+];
 
 const panelWidth = () => (window.innerWidth > 760 && !drawer.hidden ? drawer.offsetWidth : 0);
 // On a small screen the panel is a sheet over the lower part of the stage: how much of the stage it covers.
@@ -825,6 +921,7 @@ async function open3d() {
       def: { ...def, sceneBytes: first.reduce((sum, kind) => sum + (sizes[kind] || 0), 0) },
       light,
       onCut: () => renderLayers3d(),
+      onFree: () => renderLayers3d(),
       onPick: (id) => {
         if (state.edit) return;
         tip.hidden = true;
@@ -947,6 +1044,8 @@ function renderFilters() {
     syncPins();
     renderOnly();
   };
+  let shownGame = false;
+  for (const m of state.markers.values()) if (m.game && m.mapId === state.mapId) { shownGame = true; break; }
   const onlyCat = state.only ? state.categories.get(state.only) : null;
   const onlyTypes = new Set(onlyCat ? typePoints(onlyCat).map((m) => m.categoryId) : []);
   const isOff = (id) => (onlyCat ? !onlyTypes.has(id) : state.hidden.has(id));
@@ -958,6 +1057,39 @@ function renderFilters() {
     h('span', { class: 'filters-total' }, ((n) => `${n.toLocaleString('en')} ${n === 1 ? 'point' : 'points'}`)([...counts.values()].reduce((a, b) => a + b, 0))),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, true) }, 'Show all'),
     h('button', { type: 'button', class: 'link-btn', onclick: () => setAll(allIds, false) }, 'Hide all'),
+  );
+
+  // How many of the points show at once: the finest from afar and more as the eye comes closer, or all of them always.
+  const detail = h(
+    'div',
+    { class: 'detail-row' },
+    h('span', { class: 'detail-label', title: 'From afar only the finest spots show; the rest come as you zoom in' }, 'Show'),
+    h(
+      'div',
+      { class: 'segmented', role: 'group', 'aria-label': 'How many points show at once' },
+      [
+        ['auto', 'Best first'],
+        ['all', 'Everything'],
+      ].map(([value, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: state.detail === value ? 'active' : '',
+            'aria-pressed': String(state.detail === value),
+            'data-detail': value,
+            onclick: () => {
+              state.detail = value;
+              localStorage.setItem('hh.detail', value);
+              renderFilters();
+              syncPins();
+            },
+          },
+          label,
+        ),
+      ),
+    ),
+    h('small', { id: 'detail-note' }),
   );
 
   const groups = state.groups.map((group) => {
@@ -1001,6 +1133,7 @@ function renderFilters() {
   setKids(
     $('#filters'),
     head,
+    shownGame ? detail : null,
     onlyCat ? h('p', { class: 'only-note' }, typeIcon(onlyCat), h('span', { class: 'only-note-text' }, 'Only ', h('strong', null, onlyCat.name), ' is shown.'), h('button', { type: 'button', class: 'link-btn', onclick: clearOnly }, 'Show everything')) : null,
     under
       ? h(
@@ -1027,6 +1160,7 @@ function renderFilters() {
     [...used].some((id) => (state.categories.get(id) || {}).size) ? h('p', { class: 'legend-note' }, 'A smaller or larger pin is the small or large kind of the same container.') : null,
   );
   $('#filters').classList.toggle('dimmed', Boolean(state.query.trim()));
+  renderDetailNote();
 }
 
 const typesHeading = (n) => (n === 1 ? 'Drops from 1 type' : `Drops from ${n} types, best first`);
@@ -1967,6 +2101,7 @@ function renderView(m) {
     h(
       'div',
       { class: 'drawer-body' },
+      sceneDef(m.mapId) ? h('button', { type: 'button', class: 'show-3d', onclick: () => showIn3d(m) }, icon('cube', 15), 'Show in 3D') : null,
       facts.length
         ? h('dl', { class: `facts n${Math.min(facts.length, 4)}` }, facts.map((f) => h('div', { class: `fact${f.key ? ' is-key' : ''}`, title: f.title || null }, h('dt', null, f.label), h('dd', null, f.value), f.hint ? h('small', null, f.hint) : null)))
         : null,
@@ -1986,7 +2121,6 @@ function renderView(m) {
         'footer',
         { class: 'drawer-foot' },
         page ? h('a', { class: 'foot-link', href: page }, cat.enemy ? (cat.boss ? 'Where it spawns and the quests that need it' : 'Where it spawns') : `All about ${face.spawner || face.loose ? 'this kind' : `the ${shortName(face)}`}`, icon('next', 14)) : null,
-        sceneDef(m.mapId) ? h('button', { type: 'button', class: 'foot-link foot-add foot-3d', onclick: () => showIn3d(m) }, icon('cube', 14), 'Show in 3D') : null,
         m.game
           ? h('button', { type: 'button', class: 'foot-link foot-add', onclick: () => (store.canEdit() ? startSpotNote(m) : openSignIn()) }, icon(m.note ? 'edit' : 'plus', 14), store.canEdit() ? noteLabel(m) : 'Sign in to add a picture or a note')
           : null,
@@ -3670,6 +3804,7 @@ function initGlobalEvents() {
         search.value = '';
         search.dispatchEvent(new Event('input'));
       } else if (state.selectedId) closeDrawer();
+      else if (three && three.free()) three.setFree(false);
     }
   });
 
